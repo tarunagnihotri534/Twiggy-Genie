@@ -8,8 +8,10 @@ Food ordering concierge that works from **any MCP client** (via Streamable HTTP 
 - **Hosting**: Render (API + MCP) · Vercel (Web)
 
 ## Live Links
-- **API + MCP Server (Render)**: *Deploy from `render.yaml` and add URL here*
-- **Web App (Vercel)**: *Deploy `apps/web` and add URL here*
+- **API + MCP Server (Render)**: https://twiggy-genie-9fud.onrender.com
+  - Health: https://twiggy-genie-9fud.onrender.com/health
+  - MCP Endpoint (Streamable HTTP): `https://twiggy-genie-9fud.onrender.com/mcp`
+- **Web App (Vercel)**: Deployed via Vercel (`apps/web`) — click **Visit** in your Vercel dashboard.
 
 ## Local Setup
 1. Copy `.env.example` to `.env` (and `apps/web/.env.local` for Next.js) and fill in:
