@@ -1,0 +1,643 @@
+import crypto from 'crypto';
+import {
+  SearchRestaurantsQuery,
+  GetMenuQuery,
+  CITY_COORDINATES,
+  HIGH_VALUE_ORDER_THRESHOLD,
+  checkDishGuardrails,
+  checkCartGuardrails,
+  sanitizeUntrustedText,
+} from '@twiggy/shared';
+import { prisma } from '../lib/prisma';
+import { calculateDeliveryEta, calculateTravelMinutes } from './eta';
+import { calculateOrderStatus } from './orderStatus';
+
+export function computeCartSnapshotHash(
+  restaurantId: string | null,
+  items: Array<{ dish_id: string; quantity: number }>,
+): string {
+  const normalized = items
+    .map((i) => `${i.dish_id}:${i.quantity}`)
+    .sort()
+    .join('|');
+  return crypto
+    .createHash('sha256')
+    .update(`${restaurantId ?? ''}::${normalized}`)
+    .digest('hex');
+}
+
+async function invalidateConfirmations(userId: string) {
+  await prisma.orderConfirmation.updateMany({
+    where: { userId, used: false },
+    data: { used: true },
+  });
+}
+
+export class CommerceError extends Error {
+  constructor(
+    public statusCode: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'CommerceError';
+  }
+}
+
+async function getUserProfile(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, city: true, lat: true, lng: true, diet: true, allergens: true },
+  });
+  if (!user) {
+    throw new CommerceError(404, 'USER_NOT_FOUND', 'User not found');
+  }
+  const fallback = CITY_COORDINATES[user.city];
+  return {
+    id: user.id,
+    city: user.city,
+    lat: user.lat ?? fallback?.lat ?? null,
+    lng: user.lng ?? fallback?.lng ?? null,
+    diet: user.diet ?? 'nonveg',
+    allergens: user.allergens ?? [],
+  };
+}
+
+export async function searchRestaurants(
+  userId: string,
+  filters: SearchRestaurantsQuery,
+) {
+  const userLoc = await getUserProfile(userId);
+  const targetCity = filters.city ?? userLoc.city;
+
+  const restaurants = await prisma.restaurant.findMany({
+    where: {
+      city: { equals: targetCity, mode: 'insensitive' },
+      ...(filters.cuisine
+        ? { cuisine: { equals: filters.cuisine, mode: 'insensitive' } }
+        : {}),
+      ...(filters.minRating !== undefined
+        ? { rating: { gte: filters.minRating } }
+        : {}),
+      ...(filters.openOnly ? { is_open: true } : {}),
+      ...(filters.query
+        ? {
+            OR: [
+              { name: { contains: filters.query, mode: 'insensitive' } },
+              { cuisine: { contains: filters.query, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+      ...(filters.veg || filters.maxPrice !== undefined
+        ? {
+            dishes: {
+              some: {
+                ...(filters.veg ? { veg_type: 'veg' } : {}),
+                ...(filters.maxPrice !== undefined
+                  ? { price: { lte: filters.maxPrice } }
+                  : {}),
+              },
+            },
+          }
+        : {}),
+    },
+    include: {
+      dishes: {
+        select: { prep_minutes: true, price: true, veg_type: true },
+      },
+    },
+    orderBy: { rating: 'desc' },
+  });
+
+  const results = restaurants
+    .map((r) => {
+      const avgPrep =
+        r.dishes.length > 0
+          ? Math.round(
+              r.dishes.reduce((sum, d) => sum + d.prep_minutes, 0) /
+                r.dishes.length,
+            )
+          : 20;
+      const estimatedEtaMinutes = calculateDeliveryEta(
+        avgPrep,
+        userLoc.lat,
+        userLoc.lng,
+        r.lat,
+        r.lng,
+      );
+      return {
+        id: r.id,
+        name: r.name,
+        city: r.city,
+        cuisine: r.cuisine,
+        description: sanitizeUntrustedText(r.description),
+        lat: r.lat,
+        lng: r.lng,
+        rating: r.rating,
+        open_hours: r.open_hours,
+        is_open: r.is_open,
+        price_band: r.price_band,
+        estimated_eta_minutes: estimatedEtaMinutes,
+      };
+    })
+    .filter((r) =>
+      filters.maxEtaMinutes !== undefined
+        ? r.estimated_eta_minutes <= filters.maxEtaMinutes
+        : true,
+    );
+
+  return results;
+}
+
+export async function getRestaurantMenu(
+  userId: string,
+  restaurantId: string,
+  filters: GetMenuQuery = {},
+) {
+  const userLoc = await getUserProfile(userId);
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: restaurantId },
+  });
+  if (!restaurant) {
+    throw new CommerceError(404, 'RESTAURANT_NOT_FOUND', `Restaurant ${restaurantId} not found`);
+  }
+
+  const dishes = await prisma.dish.findMany({
+    where: {
+      restaurant_id: restaurantId,
+      ...(filters.veg_type ? { veg_type: filters.veg_type } : {}),
+      ...(filters.jain_friendly !== undefined
+        ? { jain_friendly: filters.jain_friendly }
+        : {}),
+      ...(filters.maxPrice !== undefined
+        ? { price: { lte: filters.maxPrice } }
+        : {}),
+      ...(filters.maxSpice !== undefined
+        ? { spice_level: { lte: filters.maxSpice } }
+        : {}),
+    },
+    orderBy: [{ rating: 'desc' }, { price: 'asc' }],
+  });
+
+  const travelMinutes = calculateTravelMinutes(
+    userLoc.lat,
+    userLoc.lng,
+    restaurant.lat,
+    restaurant.lng,
+  );
+
+  return {
+    restaurant: {
+      ...restaurant,
+      description: sanitizeUntrustedText(restaurant.description),
+    },
+    dishes: dishes.map((d) => ({
+      ...d,
+      name: sanitizeUntrustedText(d.name),
+      estimated_eta_minutes: d.prep_minutes + travelMinutes,
+    })),
+  };
+}
+
+export async function getCart(userId: string) {
+  const userLoc = await getUserProfile(userId);
+  let cart = await prisma.cart.findUnique({
+    where: { userId },
+    include: {
+      restaurant: true,
+      items: {
+        include: { dish: true },
+        orderBy: { dish_id: 'asc' },
+      },
+    },
+  });
+
+  if (!cart) {
+    cart = await prisma.cart.create({
+      data: { userId },
+      include: {
+        restaurant: true,
+        items: {
+          include: { dish: true },
+          orderBy: { dish_id: 'asc' },
+        },
+      },
+    });
+  }
+
+  const totalAmount = cart.items.reduce(
+    (sum, item) => sum + item.dish.price * item.quantity,
+    0,
+  );
+  const maxPrep =
+    cart.items.length > 0
+      ? Math.max(...cart.items.map((i) => i.dish.prep_minutes))
+      : 0;
+  const estimatedEtaMinutes =
+    cart.restaurant && cart.items.length > 0
+      ? calculateDeliveryEta(
+          maxPrep,
+          userLoc.lat,
+          userLoc.lng,
+          cart.restaurant.lat,
+          cart.restaurant.lng,
+        )
+      : 0;
+
+  return {
+    id: cart.id,
+    userId: cart.userId,
+    restaurant_id: cart.restaurant_id,
+    restaurant: cart.restaurant,
+    items: cart.items.map((item) => ({
+      dish_id: item.dish_id,
+      name: item.dish.name,
+      veg_type: item.dish.veg_type,
+      jain_friendly: item.dish.jain_friendly,
+      spice_level: item.dish.spice_level,
+      allergens: item.dish.allergens,
+      price: item.dish.price,
+      prep_minutes: item.dish.prep_minutes,
+      quantity: item.quantity,
+      lineTotal: item.dish.price * item.quantity,
+    })),
+    totalAmount,
+    estimatedEtaMinutes,
+  };
+}
+
+export async function addToCart(
+  userId: string,
+  dishId: string,
+  quantity: number,
+) {
+  const user = await getUserProfile(userId);
+  const dish = await prisma.dish.findUnique({
+    where: { id: dishId },
+    include: { restaurant: true },
+  });
+  if (!dish) {
+    throw new CommerceError(404, 'DISH_NOT_FOUND', `Dish ${dishId} not found`);
+  }
+  if (!dish.restaurant.is_open) {
+    throw new CommerceError(
+      400,
+      'RESTAURANT_CLOSED',
+      `Restaurant ${dish.restaurant.name} (${dish.restaurant.id}) is currently closed and cannot take orders`,
+    );
+  }
+
+  const violation = checkDishGuardrails(user, dish);
+  if (violation) {
+    throw new CommerceError(400, violation.code, violation.reason);
+  }
+
+  let cart = await prisma.cart.findUnique({
+    where: { userId },
+    include: { items: true },
+  });
+  if (!cart) {
+    cart = await prisma.cart.create({
+      data: { userId },
+      include: { items: true },
+    });
+  }
+
+  if (
+    cart.restaurant_id &&
+    cart.restaurant_id !== dish.restaurant_id &&
+    cart.items.length > 0
+  ) {
+    throw new CommerceError(
+      409,
+      'DIFFERENT_RESTAURANT_CART',
+      `Your cart already contains items from ${cart.restaurant_id}. Clear your cart before ordering from ${dish.restaurant_id}.`,
+    );
+  }
+
+  await prisma.cart.update({
+    where: { id: cart.id },
+    data: { restaurant_id: dish.restaurant_id },
+  });
+
+  const existingItem = cart.items.find((i) => i.dish_id === dishId);
+  if (existingItem) {
+    await prisma.cartItem.update({
+      where: { id: existingItem.id },
+      data: { quantity: existingItem.quantity + quantity },
+    });
+  } else {
+    await prisma.cartItem.create({
+      data: {
+        cartId: cart.id,
+        dish_id: dishId,
+        quantity,
+      },
+    });
+  }
+
+  await invalidateConfirmations(userId);
+  return getCart(userId);
+}
+
+export async function updateCartItemQuantity(
+  userId: string,
+  dishId: string,
+  quantity: number,
+) {
+  const cart = await prisma.cart.findUnique({
+    where: { userId },
+    include: { items: true },
+  });
+  if (!cart) {
+    throw new CommerceError(404, 'CART_NOT_FOUND', 'Cart not found');
+  }
+
+  const existing = cart.items.find((i) => i.dish_id === dishId);
+  if (!existing) {
+    throw new CommerceError(404, 'ITEM_NOT_IN_CART', `Dish ${dishId} is not in your cart`);
+  }
+
+  if (quantity <= 0) {
+    await prisma.cartItem.delete({ where: { id: existing.id } });
+    const remaining = cart.items.filter((i) => i.dish_id !== dishId);
+    if (remaining.length === 0) {
+      await prisma.cart.update({
+        where: { id: cart.id },
+        data: { restaurant_id: null },
+      });
+    }
+  } else {
+    await prisma.cartItem.update({
+      where: { id: existing.id },
+      data: { quantity },
+    });
+  }
+
+  await invalidateConfirmations(userId);
+  return getCart(userId);
+}
+
+export async function clearCart(userId: string) {
+  const cart = await prisma.cart.findUnique({ where: { userId } });
+  if (cart) {
+    await prisma.cartItem.deleteMany({ where: { cartId: cart.id } });
+    await prisma.cart.update({
+      where: { id: cart.id },
+      data: { restaurant_id: null },
+    });
+  }
+  await invalidateConfirmations(userId);
+  return getCart(userId);
+}
+
+export async function previewOrder(userId: string) {
+  const user = await getUserProfile(userId);
+  const cart = await getCart(userId);
+  if (!cart.restaurant || cart.items.length === 0) {
+    throw new CommerceError(400, 'EMPTY_CART', 'Your cart is empty');
+  }
+  if (!cart.restaurant.is_open) {
+    throw new CommerceError(
+      400,
+      'RESTAURANT_CLOSED',
+      `Restaurant ${cart.restaurant.name} is currently closed and cannot take orders`,
+    );
+  }
+
+  const violations = checkCartGuardrails(
+    user,
+    cart.items.map((i) => ({
+      id: i.dish_id,
+      name: i.name,
+      veg_type: i.veg_type,
+      jain_friendly: i.jain_friendly,
+      allergens: i.allergens,
+    })),
+  );
+  if (violations.length > 0) {
+    throw new CommerceError(400, violations[0].code, violations[0].reason);
+  }
+
+  const cartSnapshotHash = computeCartSnapshotHash(cart.restaurant_id, cart.items);
+  const requiresExtraConfirm = cart.totalAmount > HIGH_VALUE_ORDER_THRESHOLD;
+  const expiresAt = new Date(Date.now() + 10 * 60_000);
+
+  await invalidateConfirmations(userId);
+
+  const confirmation = await prisma.orderConfirmation.create({
+    data: {
+      userId,
+      cartSnapshotHash,
+      totalAmount: cart.totalAmount,
+      requiresExtraConfirm,
+      extraConfirmed: false,
+      used: false,
+      expiresAt,
+    },
+  });
+
+  return {
+    confirmation_id: confirmation.id,
+    restaurant: {
+      id: cart.restaurant.id,
+      name: cart.restaurant.name,
+      city: cart.restaurant.city,
+    },
+    items: cart.items,
+    totalAmount: cart.totalAmount,
+    estimatedEtaMinutes: cart.estimatedEtaMinutes,
+    requiresExtraConfirm,
+    expiresAt: confirmation.expiresAt.toISOString(),
+  };
+}
+
+export async function placeOrder(
+  userId: string,
+  confirmationId: string,
+  extraConfirmed: boolean = false,
+) {
+  if (!confirmationId) {
+    throw new CommerceError(
+      400,
+      'CONFIRMATION_REQUIRED',
+      'A valid confirmation_id from preview_order is required to place an order',
+    );
+  }
+
+  const confirmation = await prisma.orderConfirmation.findFirst({
+    where: { id: confirmationId, userId },
+  });
+
+  if (!confirmation) {
+    throw new CommerceError(
+      400,
+      'INVALID_CONFIRMATION',
+      'Confirmation ID not found for this user',
+    );
+  }
+  if (confirmation.used) {
+    throw new CommerceError(
+      400,
+      'CONFIRMATION_ALREADY_USED',
+      'Confirmation ID has already been used or invalidated by a cart change',
+    );
+  }
+  if (confirmation.expiresAt.getTime() <= Date.now()) {
+    throw new CommerceError(
+      400,
+      'CONFIRMATION_EXPIRED',
+      'Confirmation ID has expired; please call preview_order again',
+    );
+  }
+
+  const user = await getUserProfile(userId);
+  const cart = await getCart(userId);
+  if (!cart.restaurant || cart.items.length === 0) {
+    throw new CommerceError(400, 'EMPTY_CART', 'Your cart is empty');
+  }
+  if (!cart.restaurant.is_open) {
+    throw new CommerceError(
+      400,
+      'RESTAURANT_CLOSED',
+      `Restaurant ${cart.restaurant.name} is currently closed and cannot take orders`,
+    );
+  }
+
+  const violations = checkCartGuardrails(
+    user,
+    cart.items.map((i) => ({
+      id: i.dish_id,
+      name: i.name,
+      veg_type: i.veg_type,
+      jain_friendly: i.jain_friendly,
+      allergens: i.allergens,
+    })),
+  );
+  if (violations.length > 0) {
+    throw new CommerceError(400, violations[0].code, violations[0].reason);
+  }
+
+  if (cart.totalAmount > HIGH_VALUE_ORDER_THRESHOLD && !extraConfirmed) {
+    throw new CommerceError(
+      400,
+      'EXTRA_CONFIRMATION_REQUIRED',
+      `Order total (₹${cart.totalAmount}) exceeds ₹${HIGH_VALUE_ORDER_THRESHOLD}. Explicit extra confirmation (extra_confirmed=true) is required.`,
+    );
+  }
+
+  const currentHash = computeCartSnapshotHash(cart.restaurant_id, cart.items);
+  if (currentHash !== confirmation.cartSnapshotHash) {
+    throw new CommerceError(
+      400,
+      'CART_CHANGED',
+      'Your cart changed after preview_order; please preview the order again',
+    );
+  }
+
+  const order = await prisma.$transaction(async (tx) => {
+    await tx.orderConfirmation.update({
+      where: { id: confirmation.id },
+      data: { used: true, extraConfirmed },
+    });
+
+    const created = await tx.order.create({
+      data: {
+        userId,
+        restaurant_id: cart.restaurant!.id,
+        totalAmount: cart.totalAmount,
+        etaMinutes: cart.estimatedEtaMinutes,
+        items: {
+          create: cart.items.map((item) => ({
+            dish_id: item.dish_id,
+            name: item.name,
+            price: item.price,
+            quantity: item.quantity,
+          })),
+        },
+      },
+      include: {
+        items: true,
+        restaurant: true,
+      },
+    });
+
+    await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+    await tx.cart.update({
+      where: { id: cart.id },
+      data: { restaurant_id: null },
+    });
+
+    return created;
+  });
+
+  return {
+    ...order,
+    status: calculateOrderStatus(order.placedAt, order.etaMinutes, order.cancelled),
+  };
+}
+
+export async function listOrders(userId: string) {
+  const orders = await prisma.order.findMany({
+    where: { userId },
+    include: { items: true, restaurant: true },
+    orderBy: { placedAt: 'desc' },
+  });
+
+  return orders.map((o) => ({
+    ...o,
+    status: calculateOrderStatus(o.placedAt, o.etaMinutes, o.cancelled),
+  }));
+}
+
+export async function trackOrder(userId: string, orderId: string) {
+  const order = await prisma.order.findFirst({
+    where: { id: orderId, userId },
+    include: { items: true, restaurant: true },
+  });
+  if (!order) {
+    throw new CommerceError(404, 'ORDER_NOT_FOUND', `Order ${orderId} not found`);
+  }
+
+  return {
+    ...order,
+    status: calculateOrderStatus(order.placedAt, order.etaMinutes, order.cancelled),
+  };
+}
+
+export async function cancelOrder(userId: string, orderId: string) {
+  const order = await prisma.order.findFirst({
+    where: { id: orderId, userId },
+    include: { items: true, restaurant: true },
+  });
+  if (!order) {
+    throw new CommerceError(404, 'ORDER_NOT_FOUND', `Order ${orderId} not found`);
+  }
+
+  const currentStatus = calculateOrderStatus(
+    order.placedAt,
+    order.etaMinutes,
+    order.cancelled,
+  );
+  if (currentStatus === 'CANCELLED') {
+    throw new CommerceError(400, 'ALREADY_CANCELLED', 'Order is already cancelled');
+  }
+  if (currentStatus === 'DELIVERED' || currentStatus === 'OUT_FOR_DELIVERY') {
+    throw new CommerceError(
+      400,
+      'CANNOT_CANCEL',
+      `Cannot cancel order in ${currentStatus} status`,
+    );
+  }
+
+  const updated = await prisma.order.update({
+    where: { id: order.id },
+    data: { cancelled: true },
+    include: { items: true, restaurant: true },
+  });
+
+  return {
+    ...updated,
+    status: calculateOrderStatus(updated.placedAt, updated.etaMinutes, updated.cancelled),
+  };
+}

@@ -1,0 +1,18 @@
+{
+  "name": "twiggy-genie",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:server": "npm --workspace=@twiggy/server run dev",
+    "dev:web": "npm --workspace=@twiggy/web run dev",
+    "build:server": "npm --workspace=@twiggy/shared run build && npm --workspace=@twiggy/server run build",
+    "build:web": "npm --workspace=@twiggy/web run build",
+    "seed": "npm --workspace=@twiggy/server run seed",
+    "eval": "npm --workspace=@twiggy/server run eval",
+    "test:server": "npm --workspace=@twiggy/server run test"
+  }
+}
