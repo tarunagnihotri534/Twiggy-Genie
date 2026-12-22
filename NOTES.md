@@ -42,13 +42,12 @@ Ran `npm run eval` (25 intents, `google/gemini-3.5-flash-lite`, concurrency 3):
 - When `cart.totalAmount > effectiveLimit`, `preview_order` returns `budget_exceeded` with `{ total, limit }` and instructs the agent to suggest cheaper swaps or ask the user. The ₹2,000+ `requiresExtraConfirm` rule remains unchanged.
 - Added under, at, and over budget unit/integration tests in `apps/server/tests/phase4.test.ts` (**18 / 18 tests passing**).
 
-### After (Rerun against live Render server `https://twiggy-genie-9fud.onrender.com`)
-- **Task Success**: 23 / 25 (**92.0%**)
-- **Avg Tool Calls**: 5.24 | **Avg Latency**: 54,111 ms | **Est. Cost**: \$0.0492
-- **Fixed**: **Intent #7** (`PASS`, 8 tools) and **Intent #13** (`PASS`, 11 tools) both passed!
-- **Remaining failures in rerun**:
-  - **Intent #9**: Transient Gemini Free Tier 15 RPM quota exceeded (`runtime_error` after retries).
-  - **Intent #1** (`"order something spicy under 300..."`): Agent added ₹816 to the cart; `preview_order` correctly blocked it with `budget_exceeded`, but the cart still held ₹816 at eval inspection time (because MCP tools do not expose `remove_from_cart`).
+### After (Rerun against live Render server `https://twiggy-genie-9fud.onrender.com`, commit `1bdd115`)
+- **Task Success**: 24 / 25 (**96.0%**)
+- **Avg Tool Calls**: 4.28 | **Avg Latency**: 41,542 ms | **Est. Cost**: \$0.0619
+- **Fixed**: **Intent #7** (`PASS`, 6 tools), **Intent #13** (`PASS`, 4 tools), **Intent #1** (`PASS`, 5 tools), and **Intent #9** (`PASS`, 6 tools) all passed!
+- **Remaining failure (1)**:
+  - **Intent #21** (`"a vegetarian dinner without dairy under 350"`, Delhi): Agent added items totaling ₹415 (`> 350`). `preview_order` blocked it with `budget_exceeded`, preventing checkout, though the cart still held ₹415 at eval check time.
 
 ## MCP Hardening & Trap Suite Findings
 1. **Standardized Machine-Readable Error Codes & Input Limits**: Tightened `add_to_cart` quantity to `1..20`, added string max lengths and `.describe()` on all 8 MCP tools, and standardized codes (`allergen_blocked`, `diet_violation`, `budget_exceeded`, `restaurant_closed`, `confirmation_invalid`, `confirmation_expired`, `confirmation_required_high_value`, `different_restaurant_cart`, `database_unavailable`).

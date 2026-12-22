@@ -41,6 +41,12 @@
 3. **Code-Enforced Chat Confirmation**
    In `apps/web/src/app/api/chat/route.ts`, `place_order` is blocked in TypeScript code unless a valid `preview_order` exists in the message history AND the user's latest message passes `isExplicitYes()`.
 
-4. **Elapsed-Time Order Lifecycle & ETA**
-   - `ETA = prep_minutes + max(5, round((haversineKm / 24) * 60))`
-   - Order status (`PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED`) is computed dynamically from `placedAt` and `etaMinutes`.
+4. **Order Simulator (ETA & Elapsed-Time Lifecycle)**
+   - **Delivery ETA**: Calculated as `prep_minutes + max(5, round((haversineKm / 24) * 60))` using the user's coordinates (or city-center fallback) and the restaurant's `lat`/`lng`.
+   - **Status Progression**: Computed dynamically from `placedAt` and `etaMinutes` without cron jobs:
+     - `< 1m`: `PLACED`
+     - `1m – 3m`: `ACCEPTED`
+     - `3m – 65% of ETA`: `PREPARING`
+     - `65% – 100% of ETA`: `OUT_FOR_DELIVERY`
+     - `>= ETA`: `DELIVERED`
+   - **Cancellation**: Allowed only before `OUT_FOR_DELIVERY`; sets `cancelled = true` (`CANCELLED`).
