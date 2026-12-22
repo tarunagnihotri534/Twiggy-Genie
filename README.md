@@ -43,11 +43,10 @@ curl -X POST http://localhost:4000/api/eval/token \
 Connect **MCP Inspector** (`npx @modelcontextprotocol/inspector`) using **Streamable HTTP** to `http://localhost:4000/mcp` with header `Authorization: Bearer <token>`.
 
 ## Tests & Evals
-- **Unit & Guardrail Tests**: `npm run test:server` (17/17 passing across Phases 1–4)
+- **Unit & Guardrail Tests**: `npm run test:server` (18/18 passing across Phases 1–4, including under/at/over budget)
 - **End-to-End Evals (25 intents)**: `npm run eval`
   - **Model**: `google/gemini-3.5-flash-lite`
-  - **Task Success**: **23 / 25 (92.0%)**
-  - **Constraint Violations**: **2** (both `max_total` budget overruns on #7 and #13; **0** diet violations, **0** allergen violations, **0** prompt-injection failures)
-  - **Avg Tool Calls**: `5.88`
-  - **Avg Latency**: `62,625 ms` (includes rate-limit retry backoffs)
-  - **Est. Total Cost**: `$0.0507`
+  - **Task Success**: **23 / 25 (92.0%)** (intents #7 and #13 now pass after server-side `budget_exceeded` enforcement; remaining 2 in rerun: #9 Gemini 15 RPM quota limit, #1 cart retained ₹816 after `budget_exceeded` block)
+  - **Avg Tool Calls**: `5.24`
+  - **Avg Latency**: `54,111 ms` (includes rate-limit retry backoffs)
+  - **Est. Total Cost**: `$0.0492`

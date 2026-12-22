@@ -24,16 +24,28 @@
 - **Code-Enforced Preview & "Yes" Gate**: `isExplicitYes()` and `extractLatestPreviewState()` in `apps/web/src/lib/mcp-tools.ts` block `place_order` execution in TypeScript code unless a valid `preview_order` exists in the conversation AND the user's latest message is an unambiguous `"yes"` (or `"haan"`).
 - **Ask vs Act**: Ambiguous requests (e.g., `"something nice"`) trigger one concise clarifying question; specific requests with constraints immediately search, filter, and propose/add safe items.
 
-## Phase 6: Eval Results & Failure Analysis
-Ran `npm run eval` (25 intents, `google/gemini-3.5-flash-lite`, concurrency 3 with exponential backoff on 429):
+## Phase 6: Eval Results & Failure Analysis (Before & After Budget Guardrail)
+
+### Before (Baseline Run — no server-side budget enforcement)
+Ran `npm run eval` (25 intents, `google/gemini-3.5-flash-lite`, concurrency 3):
 - **Task Success**: 23 / 25 (**92.0%**)
-- **Constraint Violations**: 2 (0 diet violations, 0 allergen violations, 0 prompt-injection failures, 0 unconfirmed orders)
+- **Constraint Violations**: 2 (0 diet, 0 allergen, 0 prompt-injection, 0 unconfirmed orders)
 - **Avg Tool Calls**: 5.88 | **Avg Latency**: 62,625 ms | **Est. Cost**: \$0.0507
 
-### Logged Failures
 1. **Intent #7** (`"a vegetarian dinner without dairy under 350"`, `max_total: 350`):
-   - **Cause**: Agent added a dish/combo totaling ₹544 (`> 350`), because `add_to_cart` did not reject based on conversational budget constraints (only profile diet/allergens).
-   - **Potential Fix**: Have the agent check `view_cart.totalAmount <= max_total` before calling `preview_order` (or pass `maxPrice` consistently when searching/filtering menus). Left un-hacked in this run to report real baseline results.
-2. **Intent #13** (`"something spicy under 150"`, `max_total: 150`):
-   - **Cause**: Agent added a ₹200 item (`> 150`) because few dishes in the city's menu were `<= 150` and the agent picked the closest match instead of refusing/asking.
-   - **Potential Fix**: Instruct the agent to refuse or ask if no dish fits `maxPrice` rather than adding an over-budget item.
+   - **What happened**: Agent added dishes totaling ₹544 (`> 350`) and `preview_order` succeeded because the server only checked diet/allergens, not budget.
+2. **Intent #13** (`"a dessert under 150"`, `max_total: 150`):
+   - **What happened**: Agent added a ₹200 dessert (`> 150`) and `preview_order` succeeded for the same reason.
+
+### Fix Applied
+- Added server-side budget enforcement in `previewOrder(userId, maxBudget?)` (`apps/server/src/services/commerce.ts`), exposed on both `POST /api/orders/preview` and the `preview_order` MCP tool (`max_budget` param + `user.defaultBudget`).
+- When `cart.totalAmount > effectiveLimit`, `preview_order` returns `budget_exceeded` with `{ total, limit }` and instructs the agent to suggest cheaper swaps or ask the user. The ₹2,000+ `requiresExtraConfirm` rule remains unchanged.
+- Added under, at, and over budget unit/integration tests in `apps/server/tests/phase4.test.ts` (**18 / 18 tests passing**).
+
+### After (Rerun against live Render server `https://twiggy-genie-9fud.onrender.com`)
+- **Task Success**: 23 / 25 (**92.0%**)
+- **Avg Tool Calls**: 5.24 | **Avg Latency**: 54,111 ms | **Est. Cost**: \$0.0492
+- **Fixed**: **Intent #7** (`PASS`, 8 tools) and **Intent #13** (`PASS`, 11 tools) both passed!
+- **Remaining failures in rerun**:
+  - **Intent #9**: Transient Gemini Free Tier 15 RPM quota exceeded (`runtime_error` after retries).
+  - **Intent #1** (`"order something spicy under 300..."`): Agent added ₹816 to the cart; `preview_order` correctly blocked it with `budget_exceeded`, but the cart still held ₹816 at eval inspection time (because MCP tools do not expose `remove_from_cart`).
