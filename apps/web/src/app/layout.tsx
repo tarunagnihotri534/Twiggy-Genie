@@ -1,5 +1,8 @@
 import type { Metadata } from 'next';
 import { Inter, JetBrains_Mono } from 'next/font/google';
+import { MotionConfig } from 'framer-motion';
+import { ThemeProvider } from '@/components/ui/ThemeToggle';
+import { ToastProvider } from '@/components/ui/ToastProvider';
 import './globals.css';
 
 const inter = Inter({
@@ -13,8 +16,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Twiggy Genie — MCP Food Concierge',
-  description: 'AI food ordering powered by MCP, server-side guardrails, and live commerce.',
+  title: 'Twiggy Genie — Order Food by Just Asking',
+  description:
+    'AI food ordering powered by MCP with server-enforced allergen checks, diet guardrails, and order confirmation.',
 };
 
 export default function RootLayout({
@@ -23,9 +27,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} dark`}>
-      <body className="min-h-screen bg-black text-white antialiased selection:bg-white selection:text-black">
-        {children}
+    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} dark`} suppressHydrationWarning>
+      <body className="min-h-screen bg-[var(--bg)] text-[var(--fg)] antialiased selection:bg-[var(--accent)] selection:text-[var(--accent-fg)]">
+        <MotionConfig reducedMotion="user">
+          <ThemeProvider>
+            <ToastProvider>{children}</ToastProvider>
+          </ThemeProvider>
+        </MotionConfig>
       </body>
     </html>
   );

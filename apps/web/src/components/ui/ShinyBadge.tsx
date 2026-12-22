@@ -14,12 +14,12 @@ export function ShinyBadge({
 }) {
   const styles =
     variant === 'inverted'
-      ? 'bg-white text-black border-white'
-      : 'bg-[#121212] text-zinc-200 border-[#2b2b2b]';
+      ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
+      : 'bg-[var(--surface-2)] text-[var(--fg-muted)] border-[var(--border)]';
 
   return (
     <motion.span
-      whileHover={{ scale: 1.03 }}
+      whileHover={{ scale: 1.02 }}
       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tracking-wide uppercase ${styles} ${className}`}
     >
       {children}
