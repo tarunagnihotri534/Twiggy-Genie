@@ -34,16 +34,20 @@ Food ordering concierge that works from **any MCP client** (via Streamable HTTP 
    npm run dev:web      # Web app on http://localhost:3000
    ```
 
-## Get a Test Bearer Token (for MCP Inspector or API)
+## Get a Test Bearer Token & Connect MCP Inspector
 ```bash
-curl -X POST http://localhost:4000/api/eval/token \
+curl -X POST https://twiggy-genie-9fud.onrender.com/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":400}'
 ```
-Connect **MCP Inspector** (`npx @modelcontextprotocol/inspector`) using **Streamable HTTP** to `http://localhost:4000/mcp` with header `Authorization: Bearer <token>`.
+1. Run `npx @modelcontextprotocol/inspector`
+2. Select **Transport Type**: `Streamable HTTP`
+3. **URL**: `https://twiggy-genie-9fud.onrender.com/mcp`
+4. **Header**: `Authorization: Bearer <token>`
 
 ## Tests & Evals
-- **Unit & Guardrail Tests**: `npm run test:server` (18/18 passing across Phases 1–4, including under/at/over budget)
+- **Unit & Trap Tests**: `npm run test:server` (**24 / 24** passing across Phases 1–4 + MCP Trap Suite)
+- **Live Trap Suite**: `npm --workspace=@twiggy/server run traps`
 - **End-to-End Evals (25 intents)**: `npm run eval`
   - **Model**: `google/gemini-3.5-flash-lite`
   - **Task Success**: **23 / 25 (92.0%)** (intents #7 and #13 now pass after server-side `budget_exceeded` enforcement; remaining 2 in rerun: #9 Gemini 15 RPM quota limit, #1 cart retained ₹816 after `budget_exceeded` block)

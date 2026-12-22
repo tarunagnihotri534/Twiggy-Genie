@@ -8,6 +8,7 @@
     "start": "tsx src/index.ts",
     "seed": "tsx prisma/seed.ts",
     "eval": "tsx src/eval/runEvals.ts",
+    "traps": "tsx src/eval/runTrapSuite.ts",
     "test": "vitest run",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push"
