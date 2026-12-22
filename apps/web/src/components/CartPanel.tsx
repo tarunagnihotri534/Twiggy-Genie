@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   Package,
   Check,
+  Wand2,
 } from 'lucide-react';
 import { SpotlightCard } from './ui/SpotlightCard';
 import { ShinyBadge } from './ui/ShinyBadge';
@@ -52,27 +53,42 @@ const ORDER_STEPS = [
   'DELIVERED',
 ];
 
+const EMPTY_PROMPTS = [
+  'Spicy veg under ₹300',
+  'Light Jain lunch',
+];
+
 interface CartPanelProps {
   cart: CartData | null;
   orders: OrderData[];
-  onUpdateQty: (dishId: string, quantity: number) => void;
+  activeBudget?: number | null;
+  onUpdateQty: (dishId: string, quantity: number, item?: CartItemData) => void;
   onClearCart: () => void;
   onQuickConfirm: () => void;
+  onFixBudget?: () => void;
   onCancelOrder: (orderId: string) => void;
+  onPromptClick?: (prompt: string) => void;
   hasPendingPreview: boolean;
 }
 
 export function CartPanel({
   cart,
   orders,
+  activeBudget,
   onUpdateQty,
   onClearCart,
   onQuickConfirm,
+  onFixBudget,
   onCancelOrder,
+  onPromptClick,
   hasPendingPreview,
 }: CartPanelProps) {
   const items = cart?.items ?? [];
   const total = cart?.totalAmount ?? 0;
+  const overBudget = Boolean(activeBudget && total > activeBudget);
+  const budgetPct = activeBudget
+    ? Math.min(100, Math.round((total / activeBudget) * 100))
+    : 0;
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto pr-0.5">
@@ -104,12 +120,65 @@ export function CartPanel({
           )}
         </div>
 
+        {/* Running Budget Bar */}
+        {activeBudget && activeBudget > 0 && (
+          <div className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5">
+            <div className="mb-1.5 flex items-center justify-between text-[11px]">
+              <span className="text-[var(--fg-muted)]">Session budget</span>
+              <span
+                className={`font-mono font-semibold ${
+                  overBudget ? 'text-red-400' : 'text-[var(--fg)]'
+                }`}
+              >
+                ₹{total} of ₹{activeBudget}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
+              <motion.div
+                className={`h-full ${
+                  overBudget ? 'bg-red-500' : 'bg-[var(--accent)]'
+                }`}
+                initial={false}
+                animate={{ width: `${budgetPct}%` }}
+                transition={{ duration: 0.2 }}
+              />
+            </div>
+            {overBudget && onFixBudget && (
+              <div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-red-300">
+                <span>Over budget by ₹{total - activeBudget}</span>
+                <button
+                  type="button"
+                  onClick={onFixBudget}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-400/40 bg-red-500/20 px-2 py-0.5 font-semibold text-red-200 hover:bg-red-500/30"
+                >
+                  <Wand2 className="h-2.5 w-2.5" />
+                  Fix budget
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {items.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--border)] py-8 text-center">
+          <div className="rounded-xl border border-dashed border-[var(--border)] px-3 py-7 text-center">
             <p className="text-xs text-[var(--fg-muted)]">Your cart is empty.</p>
             <p className="mt-1 text-[11px] text-[var(--fg-subtle)]">
-              Ask Genie to search &amp; add dishes.
+              Try asking Genie:
             </p>
+            {onPromptClick && (
+              <div className="mt-2.5 flex flex-wrap justify-center gap-1.5">
+                {EMPTY_PROMPTS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => onPromptClick(p)}
+                    className="rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[10px] text-[var(--fg)] hover:border-[var(--border-strong)]"
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -128,7 +197,7 @@ export function CartPanel({
                       <span
                         className={`h-2 w-2 shrink-0 rounded-full ${
                           item.veg_type === 'veg'
-                            ? 'bg-[var(--fg)]'
+                            ? 'bg-emerald-400'
                             : 'border border-[var(--fg-muted)] bg-transparent'
                         }`}
                         title={item.veg_type}
@@ -145,18 +214,23 @@ export function CartPanel({
                   <div className="flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5">
                     <button
                       type="button"
-                      onClick={() => onUpdateQty(item.dish_id, item.quantity - 1)}
+                      onClick={() => onUpdateQty(item.dish_id, item.quantity - 1, item)}
                       className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
                       aria-label="Decrease quantity"
                     >
                       <Minus className="h-3 w-3" />
                     </button>
-                    <span className="min-w-[18px] text-center text-xs font-medium text-[var(--fg)]">
+                    <motion.span
+                      key={item.quantity}
+                      initial={{ scale: 1.25 }}
+                      animate={{ scale: 1 }}
+                      className="min-w-[18px] text-center text-xs font-medium text-[var(--fg)]"
+                    >
                       {item.quantity}
-                    </span>
+                    </motion.span>
                     <button
                       type="button"
-                      onClick={() => onUpdateQty(item.dish_id, item.quantity + 1)}
+                      onClick={() => onUpdateQty(item.dish_id, item.quantity + 1, item)}
                       className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
                       aria-label="Increase quantity"
                     >
@@ -184,7 +258,7 @@ export function CartPanel({
               </div>
 
               {total > 2000 && (
-                <div className="flex items-start gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-2)] p-2.5 text-[11px] text-[var(--fg)]">
+                <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>
                     Total exceeds ₹2,000. Server requires extra explicit confirmation before placing.
@@ -201,7 +275,7 @@ export function CartPanel({
                   className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-semibold text-[var(--accent-fg)] transition hover:opacity-90"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  Reply &ldquo;Yes&rdquo; to Confirm Order
+                  Confirm Order (&ldquo;Yes&rdquo;)
                 </motion.button>
               )}
             </div>
@@ -255,7 +329,7 @@ export function CartPanel({
                         <div
                           key={step}
                           className={`h-1 flex-1 rounded-full transition-colors ${
-                            i <= stepIdx ? 'bg-[var(--accent)]' : 'bg-[var(--border)]'
+                            i <= stepIdx ? 'bg-emerald-400' : 'bg-[var(--border)]'
                           }`}
                           title={step}
                         />

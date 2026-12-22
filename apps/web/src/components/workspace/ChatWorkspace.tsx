@@ -6,21 +6,31 @@ import { DefaultChatTransport } from 'ai';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowUp,
+  ArrowDown,
   Sparkles,
   Mic,
   MicOff,
   Volume2,
   VolumeX,
+  Square,
   Menu,
   ShoppingBag,
   X,
+  SlidersHorizontal,
+  RefreshCw,
 } from 'lucide-react';
 import { BlurText } from '@/components/ui/BlurText';
-import { ToolCallCard } from '@/components/ToolCallCard';
-import { CartPanel, CartData, OrderData } from '@/components/CartPanel';
+import { MarkdownText } from '@/components/ui/MarkdownText';
+import { CartPanel, CartData, CartItemData, OrderData } from '@/components/CartPanel';
 import { UserProfile } from '@/components/auth/AuthPanel';
 import { LeftSidebar } from './LeftSidebar';
 import { EditProfileModal } from './EditProfileModal';
+import { ToolTraceGroup, ToolTraceStep } from './ToolTraceGroup';
+import {
+  DishSuggestionGrid,
+  OrderPreviewCard,
+  OrderPlacedCard,
+} from './RichChatCards';
 import { useToast } from '@/components/ui/ToastProvider';
 
 const STARTER_CHIPS = [
@@ -29,6 +39,14 @@ const STARTER_CHIPS = [
   'Track my order',
   'Light veg lunch',
 ];
+
+const QUICK_FILTER_CHIPS = [
+  { id: 'veg', label: 'Veg', clause: 'veg' },
+  { id: 'under300', label: 'Under ₹300', clause: 'under ₹300', budget: 300 },
+  { id: 'fast', label: 'Under 30 min', clause: 'arriving in under 30 minutes' },
+  { id: 'spicy', label: 'Spicy', clause: 'spicy' },
+  { id: 'jain', label: 'Jain', clause: 'Jain friendly' },
+] as const;
 
 interface ChatWorkspaceProps {
   apiUrl: string;
@@ -52,10 +70,46 @@ export function ChatWorkspace({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [voiceOutput, setVoiceOutput] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
   const [listening, setListening] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState('');
   const [input, setInput] = useState('');
+  const [selectedFilters, setSelectedFilters] = useState<string[]>([]);
+  const [sessionBudget, setSessionBudget] = useState<number | null>(
+    profile.defaultBudget ?? null,
+  );
+  const [wakingServer, setWakingServer] = useState(false);
+  const [userScrolledUp, setUserScrolledUp] = useState(false);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
+
+  useEffect(() => {
+    setSessionBudget(profile.defaultBudget ?? null);
+  }, [profile.defaultBudget]);
+
+  // Check server /health to show "Waking the kitchen, one moment" banner on cold start
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) setWakingServer(true);
+    }, 1200);
+
+    fetch(`${apiUrl}/health`)
+      .then((r) => {
+        clearTimeout(timer);
+        if (active) setWakingServer(!r.ok);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        if (active) setWakingServer(true);
+      });
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [apiUrl]);
 
   const refreshCommerceState = useCallback(async () => {
     try {
@@ -70,6 +124,7 @@ export function ChatWorkspace({
       if (cartRes.ok) {
         const c = await cartRes.json();
         setCart(c.cart);
+        setWakingServer(false);
       }
       if (ordersRes.ok) {
         const o = await ordersRes.json();
@@ -86,6 +141,19 @@ export function ChatWorkspace({
     return () => clearInterval(id);
   }, [refreshCommerceState]);
 
+  // Escape key closes modals and drawers
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowEditProfile(false);
+        setMobileNavOpen(false);
+        setMobileCartOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const transport = useMemo(
     () =>
       new DefaultChatTransport({
@@ -96,7 +164,7 @@ export function ChatWorkspace({
     [token],
   );
 
-  const { messages, sendMessage, status, setMessages } = useChat({
+  const { messages, sendMessage, status, setMessages, regenerate } = useChat({
     transport,
     onFinish: ({ message }) => {
       refreshCommerceState();
@@ -112,7 +180,11 @@ export function ChatWorkspace({
           .trim();
         if (text) {
           window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.onstart = () => setIsSpeaking(true);
+          utter.onend = () => setIsSpeaking(false);
+          utter.onerror = () => setIsSpeaking(false);
+          window.speechSynthesis.speak(utter);
         }
       }
     },
@@ -120,20 +192,90 @@ export function ChatWorkspace({
 
   const isLoading = status === 'submitted' || status === 'streaming';
 
+  // Smart auto-scroll: only scroll when user is near the bottom
   useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || userScrolledUp) return;
+    el.scrollTop = el.scrollHeight;
+  }, [messages, status, userScrolledUp]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setUserScrolledUp(distanceFromBottom > 90);
+  };
+
+  const jumpToLatest = () => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      setUserScrolledUp(false);
     }
-  }, [messages, status]);
+  };
+
+  const sendWithFilters = (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed || isLoading) return;
+
+    // Extract budget if stated in message
+    const budgetMatch = /(?:under|below|within|max)\s*(?:₹|rs\.?)?\s*(\d{2,5})/i.exec(trimmed);
+    if (budgetMatch) {
+      const val = Number(budgetMatch[1]);
+      if (Number.isFinite(val) && val > 0) {
+        setSessionBudget((prev) => (prev ? Math.min(prev, val) : val));
+      }
+    }
+
+    let finalText = trimmed;
+    if (selectedFilters.length > 0) {
+      const activeChips = QUICK_FILTER_CHIPS.filter((c) =>
+        selectedFilters.includes(c.id),
+      );
+      const clauses = activeChips.map((c) => c.clause).join(', ');
+      finalText = `${trimmed} (${clauses})`;
+      const chipBudget = activeChips.find((c) => 'budget' in c)?.budget;
+      if (chipBudget) {
+        setSessionBudget((prev) =>
+          prev ? Math.min(prev, chipBudget) : chipBudget,
+        );
+      }
+      setSelectedFilters([]);
+    }
+
+    setUserScrolledUp(false);
+    sendMessage({ text: finalText });
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
-    sendMessage({ text: input });
+    sendWithFilters(input);
     setInput('');
   };
 
-  const handleUpdateQty = async (dishId: string, quantity: number) => {
+  const handleAddDishDirect = async (dishId: string, dishName: string) => {
+    const res = await fetch(`${apiUrl}/api/cart/items`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ dish_id: dishId, quantity: 1 }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      setCart(data.cart);
+      showToast(`Added ${dishName} to cart`, 'success');
+    } else {
+      showToast(data.error ?? 'Could not add dish', 'error');
+    }
+  };
+
+  const handleUpdateQty = async (
+    dishId: string,
+    quantity: number,
+    item?: CartItemData,
+  ) => {
     const res = await fetch(`${apiUrl}/api/cart/items/${dishId}`, {
       method: 'PATCH',
       headers: {
@@ -145,6 +287,12 @@ export function ChatWorkspace({
     if (res.ok) {
       const data = await res.json();
       setCart(data.cart);
+      if (quantity <= 0 && item) {
+        showToast(`Removed ${item.name}`, 'info', {
+          label: 'Undo',
+          onClick: () => handleAddDishDirect(dishId, item.name),
+        });
+      }
     }
   };
 
@@ -173,6 +321,33 @@ export function ChatWorkspace({
     }
   };
 
+  const handleDirectConfirmPreview = async (
+    confirmationId: string,
+    highValueConfirmed: boolean,
+  ) => {
+    const res = await fetch(`${apiUrl}/api/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        confirmation_id: confirmationId,
+        high_value_confirmed: highValueConfirmed,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      showToast('Order placed!', 'success');
+      refreshCommerceState();
+      sendMessage({
+        text: `Order confirmed! Track order ${data.order.id}`,
+      });
+    } else {
+      showToast(data.error ?? 'Could not place order', 'error');
+    }
+  };
+
   const toggleVoiceInput = () => {
     const SpeechRecognition =
       (window as any).SpeechRecognition ||
@@ -185,24 +360,46 @@ export function ChatWorkspace({
     if (listening && recognitionRef.current) {
       recognitionRef.current.stop();
       setListening(false);
+      setLiveTranscript('');
       return;
     }
 
     const rec = new SpeechRecognition();
     rec.lang = 'en-IN';
-    rec.interimResults = false;
+    rec.interimResults = true;
     rec.onresult = (event: any) => {
-      const transcript = event.results?.[0]?.[0]?.transcript;
-      if (transcript) {
-        sendMessage({ text: transcript });
+      let interim = '';
+      let finalStr = '';
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        if (res.isFinal) finalStr += res[0].transcript;
+        else interim += res[0].transcript;
       }
-      setListening(false);
+      setLiveTranscript(interim || finalStr);
+      if (finalStr.trim()) {
+        setListening(false);
+        setLiveTranscript('');
+        sendWithFilters(finalStr);
+      }
     };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
+    rec.onerror = () => {
+      setListening(false);
+      setLiveTranscript('');
+    };
+    rec.onend = () => {
+      setListening(false);
+      setLiveTranscript('');
+    };
     recognitionRef.current = rec;
     setListening(true);
     rec.start();
+  };
+
+  const stopSpeaking = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeaking(false);
   };
 
   const hasPendingPreview = (() => {
@@ -218,7 +415,10 @@ export function ChatWorkspace({
           const toolName = p.type.slice('tool-'.length);
           if (toolName === 'preview_order' && !p.output?.isError) {
             pending = true;
-          } else if (toolName === 'place_order' || toolName === 'add_to_cart') {
+          } else if (
+            (toolName === 'place_order' && !p.output?.isError) ||
+            toolName === 'add_to_cart'
+          ) {
             pending = false;
           }
         }
@@ -228,6 +428,13 @@ export function ChatWorkspace({
   })();
 
   const cartCount = (cart?.items ?? []).reduce((s, i) => s + i.quantity, 0);
+  const cartTotal = cart?.totalAmount ?? 0;
+
+  const contextualChips = hasPendingPreview
+    ? ['Yes, order', 'Make it two', 'Something less spicy', 'Swap restaurant']
+    : orders.length > 0
+      ? ['Track my order', 'Order something else']
+      : ['Make it two', 'Something less spicy', 'Swap restaurant'];
 
   return (
     <div className="bg-clean-canvas flex h-screen flex-col overflow-hidden lg:flex-row">
@@ -237,7 +444,10 @@ export function ChatWorkspace({
           profile={profile}
           orders={orders}
           onEditProfile={() => setShowEditProfile(true)}
-          onNewChat={() => setMessages([])}
+          onNewChat={() => {
+            setMessages([]);
+            setSessionBudget(profile.defaultBudget ?? null);
+          }}
           onLogout={onLogout}
           onTrackOrderPrompt={(orderId) =>
             sendMessage({ text: `Track order ${orderId}` })
@@ -267,50 +477,78 @@ export function ChatWorkspace({
 
         <button
           type="button"
-          onClick={() => setMobileCartOpen(true)}
-          aria-label="Open cart"
-          className="relative rounded-lg border border-[var(--border)] p-2 text-[var(--fg)]"
+          onClick={() => setShowEditProfile(true)}
+          aria-label="Edit profile"
+          className="rounded-lg border border-[var(--border)] p-2 text-[var(--fg)]"
         >
-          <ShoppingBag className="h-4 w-4" />
-          {cartCount > 0 && (
-            <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-bold text-[var(--accent-fg)]">
-              {cartCount}
-            </span>
-          )}
+          <SlidersHorizontal className="h-4 w-4" />
         </button>
       </header>
 
       {/* Main Chat Area */}
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Subtle context bar */}
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Waking Server Banner */}
+        {wakingServer && (
+          <div className="flex items-center justify-center gap-2 border-b border-[var(--border)] bg-amber-500/10 px-4 py-1.5 text-xs text-amber-200">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+            Waking the kitchen, one moment...
+          </div>
+        )}
+
+        {/* Top Context Bar (Desktop) */}
         <div className="hidden items-center justify-between border-b border-[var(--border)] bg-[var(--surface)]/70 px-6 py-2.5 text-xs lg:flex">
-          <span className="text-[var(--fg-muted)]">
-            Active guardrails:{' '}
-            <span className="font-medium capitalize text-[var(--fg)]">
-              {profile.diet}
+          <div className="flex items-center gap-3">
+            <span className="text-[var(--fg-muted)]">
+              Active guardrails:{' '}
+              <span className="font-medium capitalize text-[var(--fg)]">
+                {profile.diet}
+              </span>
+              {profile.allergens.length > 0 &&
+                ` · No ${profile.allergens.join(', ')}`}
+              {sessionBudget ? ` · Within ₹${sessionBudget}` : ''}
+              {` · ${profile.city}`}
             </span>
-            {profile.allergens.length > 0 &&
-              ` · No ${profile.allergens.join(', ')}`}
-            {` · ${profile.city}`}
-          </span>
-          <button
-            type="button"
-            onClick={() => setVoiceOutput((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--fg-muted)] hover:text-[var(--fg)]"
-          >
-            {voiceOutput ? (
-              <Volume2 className="h-3.5 w-3.5 text-[var(--fg)]" />
-            ) : (
-              <VolumeX className="h-3.5 w-3.5" />
+            <button
+              type="button"
+              onClick={() => setShowEditProfile(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11px] text-[var(--fg)] hover:border-[var(--border-strong)]"
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              Edit
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {isSpeaking && (
+              <button
+                type="button"
+                onClick={stopSpeaking}
+                className="inline-flex items-center gap-1 rounded-lg border border-red-400/40 bg-red-500/15 px-2.5 py-1 text-[11px] font-medium text-red-200"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                Stop Speaking
+              </button>
             )}
-            {voiceOutput ? 'Voice On' : 'Voice Off'}
-          </button>
+            <button
+              type="button"
+              onClick={() => setVoiceOutput((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+            >
+              {voiceOutput ? (
+                <Volume2 className="h-3.5 w-3.5 text-[var(--fg)]" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5" />
+              )}
+              {voiceOutput ? 'Voice On' : 'Voice Off'}
+            </button>
+          </div>
         </div>
 
         {/* Messages */}
         <div
           ref={scrollRef}
-          className="flex-1 space-y-4 overflow-y-auto px-4 py-6 sm:px-6"
+          onScroll={handleScroll}
+          className="flex-1 space-y-4 overflow-y-auto px-4 pb-20 pt-6 sm:px-6 lg:pb-6"
         >
           {messages.length === 0 ? (
             <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center text-center">
@@ -335,7 +573,7 @@ export function ChatWorkspace({
                     whileHover={{ y: -1 }}
                     whileTap={{ scale: 0.98 }}
                     type="button"
-                    onClick={() => sendMessage({ text: chip })}
+                    onClick={() => sendWithFilters(chip)}
                     className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-[var(--fg)] transition hover:border-[var(--border-strong)]"
                   >
                     {chip}
@@ -345,9 +583,65 @@ export function ChatWorkspace({
             </div>
           ) : (
             <div className="mx-auto max-w-3xl space-y-4">
-              {messages.map((m) => {
+              {messages.map((m, mIdx) => {
                 const isUser = m.role === 'user';
-                const parts = (m as any).parts as any[] | undefined;
+                const parts = ((m as any).parts as any[]) ?? [];
+
+                const toolSteps: ToolTraceStep[] = [];
+                const textSegments: string[] = [];
+                let menuResult: any = null;
+                let previewResult: any = null;
+                let placedOrderResult: any = null;
+
+                parts.forEach((part, idx) => {
+                  if (part.type === 'text' && part.text) {
+                    textSegments.push(part.text);
+                  } else if (
+                    typeof part.type === 'string' &&
+                    part.type.startsWith('tool-')
+                  ) {
+                    const toolName = part.type.slice('tool-'.length);
+                    const isDone =
+                      part.state === 'output-available' ||
+                      part.state === 'output-error';
+                    const output =
+                      part.output ??
+                      (part.errorText
+                        ? { isError: true, error: part.errorText }
+                        : undefined);
+                    toolSteps.push({
+                      id: part.toolCallId ?? `${m.id}-${idx}`,
+                      toolName,
+                      state: isDone ? 'result' : 'call',
+                      args: part.input,
+                      result: output,
+                    });
+
+                    if (isDone && output && !output.isError) {
+                      const data = output.structuredContent ?? output;
+                      if (toolName === 'get_menu' && Array.isArray(data?.dishes)) {
+                        menuResult = data;
+                      } else if (
+                        toolName === 'preview_order' &&
+                        data?.confirmation_id
+                      ) {
+                        previewResult = data;
+                      } else if (toolName === 'place_order' && data?.order) {
+                        placedOrderResult = data.order;
+                      }
+                    }
+                  }
+                });
+
+                const combinedText = textSegments.join('\n').trim();
+                const isLastAssistant =
+                  !isUser && mIdx === messages.length - 1;
+                const isEmptyOrTruncated =
+                  !isUser &&
+                  !(isLoading && isLastAssistant) &&
+                  (combinedText === '' || /^[-*•\s]+$/.test(combinedText)) &&
+                  !previewResult &&
+                  !placedOrderResult;
 
                 return (
                   <motion.div
@@ -356,112 +650,247 @@ export function ChatWorkspace({
                     animate={{ opacity: 1, y: 0 }}
                     className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
                   >
-                    {parts && parts.length > 0 ? (
-                      <div
-                        className={`max-w-[88%] space-y-1.5 ${
-                          isUser ? 'items-end' : 'items-start'
-                        }`}
-                      >
-                        {parts.map((part, idx) => {
-                          if (part.type === 'text' && part.text) {
-                            return (
-                              <div
-                                key={idx}
-                                className={`whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
-                                  isUser
-                                    ? 'bg-[var(--accent)] font-medium text-[var(--accent-fg)]'
-                                    : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)]'
-                                }`}
-                              >
-                                {part.text}
-                              </div>
-                            );
+                    <div
+                      className={`w-full max-w-[92%] space-y-1.5 sm:max-w-[85%] ${
+                        isUser ? 'flex flex-col items-end' : ''
+                      }`}
+                    >
+                      {/* Grouped Tool Trace Card */}
+                      {!isUser && toolSteps.length > 0 && (
+                        <ToolTraceGroup
+                          steps={toolSteps}
+                          onRefreshPreview={() =>
+                            sendMessage({ text: 'Please refresh the order preview' })
                           }
-                          if (
-                            typeof part.type === 'string' &&
-                            part.type.startsWith('tool-')
-                          ) {
-                            const toolName = part.type.slice('tool-'.length);
-                            const mappedState =
-                              part.state === 'output-available' ||
-                              part.state === 'output-error'
-                                ? 'result'
-                                : 'call';
-                            return (
-                              <ToolCallCard
-                                key={part.toolCallId ?? idx}
-                                toolName={toolName}
-                                state={mappedState}
-                                args={part.input}
-                                result={
-                                  part.output ??
-                                  (part.errorText
-                                    ? { isError: true, error: part.errorText }
-                                    : undefined)
-                                }
-                              />
-                            );
+                        />
+                      )}
+
+                      {/* Rich Dish Suggestion Cards */}
+                      {!isUser && menuResult && (
+                        <DishSuggestionGrid
+                          restaurantName={menuResult.restaurant?.name ?? 'Menu'}
+                          dishes={menuResult.dishes}
+                          onAddDish={handleAddDishDirect}
+                        />
+                      )}
+
+                      {/* Assistant or User Message Bubble */}
+                      {combinedText && !/^[-*•\s]+$/.test(combinedText) && (
+                        <div
+                          className={`rounded-2xl px-4 py-2.5 text-sm ${
+                            isUser
+                              ? 'bg-[var(--accent)] font-medium text-[var(--accent-fg)]'
+                              : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)]'
+                          }`}
+                        >
+                          {isUser ? (
+                            <span className="whitespace-pre-wrap">{combinedText}</span>
+                          ) : (
+                            <MarkdownText content={combinedText} />
+                          )}
+                        </div>
+                      )}
+
+                      {/* Never-Empty / Truncated Reply Fallback */}
+                      {isEmptyOrTruncated && (
+                        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs text-[var(--fg-muted)]">
+                          <span>Genie didn&apos;t finish that reply.</span>
+                          <button
+                            type="button"
+                            onClick={() => regenerate()}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 font-medium text-[var(--fg)] hover:border-[var(--border-strong)]"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            Retry
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Rich Order Preview Card */}
+                      {!isUser && previewResult && isLastAssistant && (
+                        <OrderPreviewCard
+                          preview={previewResult}
+                          profile={profile}
+                          activeBudget={sessionBudget}
+                          disabled={isLoading}
+                          onConfirm={(hv) =>
+                            handleDirectConfirmPreview(
+                              previewResult.confirmation_id,
+                              hv,
+                            )
                           }
-                          return null;
-                        })}
-                      </div>
-                    ) : null}
+                          onEdit={() =>
+                            sendMessage({
+                              text: 'I want to edit my cart before ordering',
+                            })
+                          }
+                        />
+                      )}
+
+                      {/* Rich Order Placed Card */}
+                      {!isUser && placedOrderResult && (
+                        <OrderPlacedCard
+                          order={placedOrderResult}
+                          liveOrder={orders.find(
+                            (o) => o.id === placedOrderResult.id,
+                          )}
+                        />
+                      )}
+
+                      {/* Contextual Next-Action Chips */}
+                      {isLastAssistant && !isLoading && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {contextualChips.map((chip) => (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() => sendMessage({ text: chip })}
+                              className="rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 py-1 text-[11px] text-[var(--fg-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+                            >
+                              {chip}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </motion.div>
                 );
               })}
 
               {isLoading && (
                 <div className="flex items-center gap-2 text-xs text-[var(--fg-muted)]">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--fg)]" />
-                  Genie is thinking...
+                  <span className="flex gap-1">
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--fg)] [animation-delay:-0.3s]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--fg)] [animation-delay:-0.15s]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--fg)]" />
+                  </span>
+                  Genie is typing...
                 </div>
               )}
             </div>
           )}
         </div>
 
-        {/* Input Bar */}
-        <form
-          onSubmit={handleSubmit}
-          className="border-t border-[var(--border)] bg-[var(--surface)] p-3 sm:p-4"
-        >
-          <div className="mx-auto flex max-w-3xl items-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-1.5 focus-within:border-[var(--accent)]">
-            <button
+        {/* Jump to Latest Button */}
+        <AnimatePresence>
+          {userScrolledUp && messages.length > 0 && (
+            <motion.button
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
               type="button"
-              onClick={toggleVoiceInput}
-              aria-label={listening ? 'Stop voice input' : 'Start voice input'}
-              className={`rounded-xl p-2 transition ${
-                listening
-                  ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                  : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-              }`}
+              onClick={jumpToLatest}
+              className="absolute bottom-28 right-6 z-20 inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--fg)] shadow-lg"
             >
-              {listening ? (
-                <MicOff className="h-4 w-4" />
-              ) : (
-                <Mic className="h-4 w-4" />
-              )}
-            </button>
+              <ArrowDown className="h-3.5 w-3.5" />
+              Jump to latest
+            </motion.button>
+          )}
+        </AnimatePresence>
 
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              disabled={isLoading}
-              aria-label="Message Twiggy Genie"
-              placeholder="Ask Genie for food, edits ('make it two'), or reply 'yes' to order..."
-              className="flex-1 bg-transparent px-2 py-2 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:outline-none"
-            />
+        {/* Mobile Floating Cart Button */}
+        <div className="fixed bottom-24 right-4 z-20 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileCartOpen(true)}
+            className="inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-4 py-2.5 text-xs font-semibold text-[var(--accent-fg)] shadow-xl"
+          >
+            <ShoppingBag className="h-4 w-4" />
+            <span>{cartCount > 0 ? `${cartCount} · ₹${cartTotal}` : 'Cart'}</span>
+          </button>
+        </div>
 
-            <button
-              type="submit"
-              disabled={!input.trim() || isLoading}
-              aria-label="Send message"
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-40"
+        {/* Quick Filters + Input Bar */}
+        <div className="border-t border-[var(--border)] bg-[var(--surface)] px-3 pb-3 pt-2 sm:px-4">
+          <div className="mx-auto max-w-3xl space-y-2">
+            {/* Quick Filter Chips */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {QUICK_FILTER_CHIPS.map((chip) => {
+                const active = selectedFilters.includes(chip.id);
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setSelectedFilters((prev) =>
+                        prev.includes(chip.id)
+                          ? prev.filter((x) => x !== chip.id)
+                          : [...prev, chip.id],
+                      )
+                    }
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'border-[var(--border)] bg-[var(--bg)] text-[var(--fg-muted)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {listening && (
+              <div className="flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 text-xs text-[var(--fg)]">
+                <span className="h-2.5 w-2.5 animate-ping rounded-full bg-red-500" />
+                <span>
+                  {liveTranscript || 'Listening... speak your order'}
+                </span>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleSubmit}
+              className="flex items-end gap-2 rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-1.5 focus-within:border-[var(--accent)]"
             >
-              <ArrowUp className="h-4 w-4" />
-            </button>
+              <button
+                type="button"
+                onClick={toggleVoiceInput}
+                aria-label={listening ? 'Stop voice input' : 'Start voice input'}
+                className={`rounded-xl p-2 transition ${
+                  listening
+                    ? 'animate-pulse bg-red-500 text-white'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                {listening ? (
+                  <MicOff className="h-4 w-4" />
+                ) : (
+                  <Mic className="h-4 w-4" />
+                )}
+              </button>
+
+              <textarea
+                rows={1}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    if (input.trim() && !isLoading) {
+                      sendWithFilters(input);
+                      setInput('');
+                    }
+                  }
+                }}
+                disabled={isLoading}
+                aria-label="Message Twiggy Genie"
+                placeholder="Ask Genie for food, edits ('make it two'), or reply 'yes' to order..."
+                className="max-h-28 flex-1 resize-none bg-transparent px-2 py-2 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:outline-none"
+              />
+
+              <button
+                type="submit"
+                disabled={!input.trim() || isLoading}
+                aria-label="Send message"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-40"
+              >
+                <ArrowUp className="h-4 w-4" />
+              </button>
+            </form>
           </div>
-        </form>
+        </div>
       </main>
 
       {/* Desktop Right Cart Panel */}
@@ -469,10 +898,17 @@ export function ChatWorkspace({
         <CartPanel
           cart={cart}
           orders={orders}
+          activeBudget={sessionBudget}
           onUpdateQty={handleUpdateQty}
           onClearCart={handleClearCart}
           onQuickConfirm={() => sendMessage({ text: 'yes' })}
+          onFixBudget={() =>
+            sendMessage({
+              text: `My cart is over my ₹${sessionBudget} budget. Please swap for cheaper options within ₹${sessionBudget}.`,
+            })
+          }
           onCancelOrder={handleCancelOrder}
+          onPromptClick={(p) => sendWithFilters(p)}
           hasPendingPreview={hasPendingPreview}
         />
       </div>
@@ -504,6 +940,7 @@ export function ChatWorkspace({
                 }}
                 onNewChat={() => {
                   setMessages([]);
+                  setSessionBudget(profile.defaultBudget ?? null);
                   setMobileNavOpen(false);
                 }}
                 onLogout={onLogout}
@@ -517,10 +954,10 @@ export function ChatWorkspace({
         )}
       </AnimatePresence>
 
-      {/* Mobile Right Cart Drawer */}
+      {/* Mobile Bottom Sheet Cart */}
       <AnimatePresence>
         {mobileCartOpen && (
-          <div className="fixed inset-0 z-50 flex justify-end lg:hidden">
+          <div className="fixed inset-0 z-50 flex items-end lg:hidden">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -529,12 +966,13 @@ export function ChatWorkspace({
               className="fixed inset-0 bg-black/60"
             />
             <motion.div
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ duration: 0.2 }}
-              className="relative z-10 flex w-80 max-w-[90vw] flex-col bg-[var(--surface)] p-4"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ duration: 0.22 }}
+              className="relative z-10 flex max-h-[82vh] w-full flex-col rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--surface)] p-4"
             >
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)]" />
               <div className="mb-3 flex items-center justify-between">
                 <span className="text-xs font-semibold text-[var(--fg)]">
                   Cart &amp; Orders
@@ -552,13 +990,24 @@ export function ChatWorkspace({
                 <CartPanel
                   cart={cart}
                   orders={orders}
+                  activeBudget={sessionBudget}
                   onUpdateQty={handleUpdateQty}
                   onClearCart={handleClearCart}
                   onQuickConfirm={() => {
                     setMobileCartOpen(false);
                     sendMessage({ text: 'yes' });
                   }}
+                  onFixBudget={() => {
+                    setMobileCartOpen(false);
+                    sendMessage({
+                      text: `My cart is over my ₹${sessionBudget} budget. Please swap for cheaper options within ₹${sessionBudget}.`,
+                    });
+                  }}
                   onCancelOrder={handleCancelOrder}
+                  onPromptClick={(p) => {
+                    setMobileCartOpen(false);
+                    sendWithFilters(p);
+                  }}
                   hasPendingPreview={hasPendingPreview}
                 />
               </div>

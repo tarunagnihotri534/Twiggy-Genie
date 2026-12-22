@@ -6,14 +6,20 @@ import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
 
 type ToastKind = 'success' | 'error' | 'info';
 
+interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 interface ToastItem {
   id: string;
   message: string;
   kind: ToastKind;
+  action?: ToastAction;
 }
 
 interface ToastContextValue {
-  showToast: (message: string, kind?: ToastKind) => void;
+  showToast: (message: string, kind?: ToastKind, action?: ToastAction) => void;
 }
 
 const ToastContext = createContext<ToastContextValue>({
@@ -28,10 +34,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const showToast = useCallback(
-    (message: string, kind: ToastKind = 'info') => {
+    (message: string, kind: ToastKind = 'info', action?: ToastAction) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, message, kind }]);
-      setTimeout(() => dismiss(id), 3500);
+      setToasts((prev) => [...prev.slice(-3), { id, message, kind, action }]);
+      setTimeout(() => dismiss(id), 4500);
     },
     [dismiss],
   );
@@ -59,14 +65,28 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 {t.kind === 'info' && <Info className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />}
                 <span>{t.message}</span>
               </div>
-              <button
-                type="button"
-                onClick={() => dismiss(t.id)}
-                aria-label="Dismiss notification"
-                className="rounded p-0.5 text-[var(--fg-muted)] hover:text-[var(--fg)]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {t.action && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      t.action!.onClick();
+                      dismiss(t.id);
+                    }}
+                    className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--fg)] hover:border-[var(--border-strong)]"
+                  >
+                    {t.action.label}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => dismiss(t.id)}
+                  aria-label="Dismiss notification"
+                  className="rounded p-0.5 text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </motion.div>
           ))}
         </AnimatePresence>

@@ -43,7 +43,6 @@ export function extractLatestPreviewState(messages: any[]): PreviewState {
   for (const msg of messages) {
     const parts = Array.isArray(msg.parts) ? msg.parts : [];
     for (const part of parts) {
-      // AI SDK v7 typed tool parts: type === 'tool-preview_order', state === 'output-available'
       if (typeof part?.type === 'string' && part.type.startsWith('tool-') && part.state === 'output-available') {
         const toolName = part.type.slice('tool-'.length);
         if (toolName === 'preview_order' && part.output && !part.output.isError) {
@@ -51,15 +50,18 @@ export function extractLatestPreviewState(messages: any[]): PreviewState {
           if (data?.confirmation_id) {
             state = {
               hasPreview: true,
-              requiresExtraConfirm: Boolean(data.requiresExtraConfirm),
+              requiresExtraConfirm: Boolean(
+                data.requires_high_value_confirmation ?? data.requiresExtraConfirm,
+              ),
               confirmationId: data.confirmation_id,
             };
           }
         } else if (toolName === 'add_to_cart' || toolName === 'place_order') {
-          state = { hasPreview: false, requiresExtraConfirm: false };
+          if (toolName === 'add_to_cart' || (toolName === 'place_order' && !part.output?.isError)) {
+            state = { hasPreview: false, requiresExtraConfirm: false };
+          }
         }
       }
-      // Legacy tool-invocation part fallback
       if (part?.type === 'tool-invocation' && part.toolInvocation?.state === 'result') {
         const inv = part.toolInvocation;
         if (inv.toolName === 'preview_order' && inv.result && !inv.result.isError) {
@@ -67,11 +69,16 @@ export function extractLatestPreviewState(messages: any[]): PreviewState {
           if (data?.confirmation_id) {
             state = {
               hasPreview: true,
-              requiresExtraConfirm: Boolean(data.requiresExtraConfirm),
+              requiresExtraConfirm: Boolean(
+                data.requires_high_value_confirmation ?? data.requiresExtraConfirm,
+              ),
               confirmationId: data.confirmation_id,
             };
           }
-        } else if (inv.toolName === 'add_to_cart' || inv.toolName === 'place_order') {
+        } else if (
+          inv.toolName === 'add_to_cart' ||
+          (inv.toolName === 'place_order' && !inv.result?.isError)
+        ) {
           state = { hasPreview: false, requiresExtraConfirm: false };
         }
       }
@@ -122,10 +129,75 @@ export function extractBudgetFromMessages(messages: any[]): number | undefined {
   return latestBudget;
 }
 
+export function formatFriendlyToolError(rawError: any): {
+  code?: string;
+  message: string;
+  canRefreshPreview?: boolean;
+  total?: number;
+  limit?: number;
+} {
+  const parsed = safeParse(rawError);
+  const code = parsed?.code;
+  switch (code) {
+    case 'confirmation_expired':
+      return {
+        code,
+        message: 'Your confirmation expired. Want me to refresh the preview?',
+        canRefreshPreview: true,
+      };
+    case 'confirmation_invalid':
+      return {
+        code,
+        message:
+          'Your confirmation is no longer valid (cart changed or already used). Tap below to refresh the preview.',
+        canRefreshPreview: true,
+      };
+    case 'confirmation_required_high_value':
+      return {
+        code,
+        message: `Order total exceeds ₹2,000. Please confirm explicitly that you want to place this high-value order.`,
+        canRefreshPreview: false,
+      };
+    case 'budget_exceeded':
+      return {
+        code,
+        message: `Cart total ₹${parsed.total} exceeds your ₹${parsed.limit} budget. Try a cheaper swap or adjust your budget.`,
+        total: parsed.total,
+        limit: parsed.limit,
+      };
+    case 'allergen_blocked':
+      return {
+        code,
+        message: parsed.error ?? 'Blocked due to your allergen profile.',
+      };
+    case 'diet_violation':
+      return {
+        code,
+        message: parsed.error ?? 'Blocked because it violates your diet preference.',
+      };
+    case 'restaurant_closed':
+      return {
+        code,
+        message: parsed.error ?? 'This restaurant is currently closed.',
+      };
+    default:
+      return {
+        code,
+        message:
+          typeof parsed?.error === 'string'
+            ? parsed.error
+            : typeof rawError === 'string'
+              ? rawError
+              : 'Something went wrong with this step.',
+      };
+  }
+}
+
 export async function createMcpToolSet(
   bearerToken: string,
   canPlaceOrder: boolean,
   chatBudget?: number,
+  previewConfirmationId?: string,
 ) {
   const client = new Client({ name: 'twiggy-genie-web', version: '1.0.0' });
   const transport = new StreamableHTTPClientTransport(new URL(getMcpUrl()), {
@@ -140,7 +212,13 @@ export async function createMcpToolSet(
     const res: any = await client.callTool({ name, arguments: args });
     if (res.isError) {
       const errText = res.content?.[0]?.text ?? 'Tool error';
-      return { isError: true, error: errText };
+      const parsed = safeParse(errText);
+      return {
+        isError: true,
+        code: parsed?.code,
+        error: parsed?.error ?? errText,
+        ...(parsed && typeof parsed === 'object' ? parsed : {}),
+      };
     }
     return res.structuredContent ?? safeParse(res);
   };
@@ -159,7 +237,16 @@ export async function createMcpToolSet(
         maxEtaMinutes: z.number().int().positive().optional(),
         openOnly: z.boolean().optional(),
       }),
-      execute: async (args) => callMcp('search_restaurants', args),
+      execute: async (args) => {
+        const effectiveMaxPrice =
+          chatBudget && args.maxPrice
+            ? Math.min(chatBudget, args.maxPrice)
+            : (args.maxPrice ?? chatBudget);
+        return callMcp('search_restaurants', {
+          ...args,
+          ...(effectiveMaxPrice ? { maxPrice: effectiveMaxPrice } : {}),
+        });
+      },
     }),
 
     get_menu: tool({
@@ -171,14 +258,24 @@ export async function createMcpToolSet(
         maxPrice: z.number().int().positive().optional(),
         maxSpice: z.number().int().min(0).max(5).optional(),
       }),
-      execute: async (args) => callMcp('get_menu', args),
+      execute: async (args) => {
+        const effectiveMaxPrice =
+          chatBudget && args.maxPrice
+            ? Math.min(chatBudget, args.maxPrice)
+            : (args.maxPrice ?? chatBudget);
+        return callMcp('get_menu', {
+          ...args,
+          ...(effectiveMaxPrice ? { maxPrice: effectiveMaxPrice } : {}),
+        });
+      },
     }),
 
     add_to_cart: tool({
-      description: 'Add a dish to the cart by dish_id and quantity.',
+      description:
+        'Add a dish to the cart by dish_id and quantity. Keep quantity=1 unless the user explicitly asked for more.',
       inputSchema: z.object({
         dish_id: z.string().min(1),
-        quantity: z.number().int().min(1).max(50).default(1),
+        quantity: z.number().int().min(1).max(20).default(1),
       }),
       execute: async (args) => callMcp('add_to_cart', args),
     }),
@@ -211,17 +308,22 @@ export async function createMcpToolSet(
         'Place the order using confirmation_id from preview_order. ONLY allowed after the user explicitly says yes.',
       inputSchema: z.object({
         confirmation_id: z.string().min(1),
+        high_value_confirmed: z.boolean().optional(),
         extra_confirmed: z.boolean().optional(),
       }),
       execute: async (args) => {
         if (!canPlaceOrder) {
           return {
             isError: true,
+            code: 'confirmation_required',
             error:
-              'BLOCKED IN CODE: You must show the order preview and wait for an explicit "yes" from the user before calling place_order.',
+              'Please review the cart preview and reply "yes" before placing the order.',
           };
         }
-        return callMcp('place_order', args);
+        return callMcp('place_order', {
+          ...args,
+          confirmation_id: args.confirmation_id || previewConfirmationId || '',
+        });
       },
     }),
 
