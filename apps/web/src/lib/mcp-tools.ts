@@ -91,7 +91,42 @@ function safeParse(result: any) {
   return result;
 }
 
-export async function createMcpToolSet(bearerToken: string, canPlaceOrder: boolean) {
+export function extractBudgetFromMessages(messages: any[]): number | undefined {
+  let latestBudget: number | undefined;
+  const patterns = [
+    /(?:under|below|within|max(?:imum)?|budget(?:\s+of)?|upto|up\s+to)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})/i,
+    /(?:₹|rs\.?)\s*(\d{2,5})\s*(?:se\s+kam|ke\s+andar|budget|max)/i,
+    /(\d{2,5})\s*(?:rupees|rs|₹)?\s*(?:se\s+kam|ke\s+andar)/i,
+  ];
+  for (const msg of messages) {
+    if (msg?.role !== 'user') continue;
+    const text =
+      typeof msg.content === 'string'
+        ? msg.content
+        : Array.isArray(msg.parts)
+          ? msg.parts
+              .filter((p: any) => p.type === 'text')
+              .map((p: any) => p.text)
+              .join(' ')
+          : '';
+    for (const re of patterns) {
+      const m = re.exec(text);
+      if (m) {
+        const val = Number(m[1]);
+        if (Number.isFinite(val) && val > 0) {
+          latestBudget = val;
+        }
+      }
+    }
+  }
+  return latestBudget;
+}
+
+export async function createMcpToolSet(
+  bearerToken: string,
+  canPlaceOrder: boolean,
+  chatBudget?: number,
+) {
   const client = new Client({ name: 'twiggy-genie-web', version: '1.0.0' });
   const transport = new StreamableHTTPClientTransport(new URL(getMcpUrl()), {
     requestInit: {
@@ -160,7 +195,15 @@ export async function createMcpToolSet(bearerToken: string, canPlaceOrder: boole
       inputSchema: z.object({
         max_budget: z.number().int().positive().optional(),
       }),
-      execute: async (args) => callMcp('preview_order', args),
+      execute: async (args) => {
+        const stricterBudget =
+          chatBudget && args.max_budget
+            ? Math.min(chatBudget, args.max_budget)
+            : (chatBudget ?? args.max_budget);
+        return callMcp('preview_order', {
+          ...(stricterBudget ? { max_budget: stricterBudget } : {}),
+        });
+      },
     }),
 
     place_order: tool({

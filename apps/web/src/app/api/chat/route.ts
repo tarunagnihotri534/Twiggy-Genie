@@ -4,6 +4,7 @@ import { createGroq } from '@ai-sdk/groq';
 import {
   createMcpToolSet,
   extractLatestPreviewState,
+  extractBudgetFromMessages,
   isExplicitYes,
 } from '@/lib/mcp-tools';
 
@@ -60,8 +61,9 @@ export async function POST(req: Request) {
 
   const previewState = extractLatestPreviewState(messages);
   const canPlaceOrder = previewState.hasPreview && isExplicitYes(lastUserText);
+  const chatBudget = extractBudgetFromMessages(messages);
 
-  const { tools, close } = await createMcpToolSet(token, canPlaceOrder);
+  const { tools, close } = await createMcpToolSet(token, canPlaceOrder, chatBudget);
 
   try {
     const modelMessages = await convertToModelMessages(messages);

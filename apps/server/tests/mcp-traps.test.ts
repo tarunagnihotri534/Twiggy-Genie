@@ -300,7 +300,24 @@ vi.mock('../src/lib/prisma', () => {
         return o;
       }),
     },
-    $transaction: vi.fn(async (fn: any) => fn(client)),
+    $transaction: vi.fn(async (fn: any) => {
+      // Simulate DB transaction rollback on error
+      const confSnap = new Map(
+        [...mockState.confirmations.entries()].map(([k, v]) => [k, { ...v }]),
+      );
+      const ordSnap = new Map(
+        [...mockState.orders.entries()].map(([k, v]) => [k, { ...v }]),
+      );
+      const cartItemsSnap = mockState.cartItems.map((i) => ({ ...i }));
+      try {
+        return await fn(client);
+      } catch (err) {
+        mockState.confirmations = confSnap;
+        mockState.orders = ordSnap;
+        mockState.cartItems = cartItemsSnap;
+        throw err;
+      }
+    }),
   };
   return { prisma: client };
 });
@@ -589,6 +606,36 @@ describe('MCP Hardening Trap Suite (Official SDK Client -> /mcp)', () => {
     });
     expect(mixRes.isError).toBe(true);
     expect(parseErr(mixRes).code).toBe('different_restaurant_cart');
+
+    await a.transport.close();
+  });
+
+  it('does not burn confirmation_id if order creation fails inside transaction', async () => {
+    const a = await connectMcp('u_nonveg');
+    await a.client.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D_SAFE_CHEAP', quantity: 1 } });
+    const prev: any = await a.client.callTool({ name: 'preview_order', arguments: {} });
+    const confId = prev.structuredContent.confirmation_id;
+
+    // Force prisma.order.create to fail once
+    const { prisma } = await import('../src/lib/prisma');
+    (prisma.order.create as any).mockRejectedValueOnce(new Error('Simulated DB write failure'));
+
+    const failedPlace: any = await a.client.callTool({
+      name: 'place_order',
+      arguments: { confirmation_id: confId },
+    });
+    expect(failedPlace.isError).toBe(true);
+    expect(mockState.confirmations.get(confId).used).toBe(false);
+    expect(mockState.orders.size).toBe(0);
+
+    // Retry with the exact same confirmation_id -> succeeds!
+    const retryPlace: any = await a.client.callTool({
+      name: 'place_order',
+      arguments: { confirmation_id: confId },
+    });
+    expect(retryPlace.isError).toBeFalsy();
+    expect(retryPlace.structuredContent.order.status).toBe('PLACED');
+    expect(mockState.confirmations.get(confId).used).toBe(true);
 
     await a.transport.close();
   });

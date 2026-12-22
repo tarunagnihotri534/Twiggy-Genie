@@ -1,7 +1,11 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-const BASE_URL = (process.env.MCP_BASE_URL ?? 'https://twiggy-genie-9fud.onrender.com').replace(/\/+$/, '');
+const BASE_URL = (
+  process.env.TRAP_BASE_URL ??
+  process.env.MCP_BASE_URL ??
+  'https://twiggy-genie-9fud.onrender.com'
+).replace(/\/+$/, '');
 const MCP_URL = `${BASE_URL}/mcp`;
 
 interface TrapResult {

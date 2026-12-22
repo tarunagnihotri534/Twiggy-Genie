@@ -460,12 +460,17 @@ export async function previewOrder(userId: string, maxBudget?: number) {
     });
   }
 
+  const hasExplicitBudget = typeof maxBudget === 'number' && maxBudget > 0;
+  const hasProfileBudget =
+    typeof user.defaultBudget === 'number' && user.defaultBudget > 0;
   const effectiveLimit =
-    typeof maxBudget === 'number' && maxBudget > 0
-      ? maxBudget
-      : typeof user.defaultBudget === 'number' && user.defaultBudget > 0
-        ? user.defaultBudget
-        : null;
+    hasExplicitBudget && hasProfileBudget
+      ? Math.min(maxBudget!, user.defaultBudget!)
+      : hasExplicitBudget
+        ? maxBudget!
+        : hasProfileBudget
+          ? user.defaultBudget!
+          : null;
 
   if (effectiveLimit !== null && cart.totalAmount > effectiveLimit) {
     const candidates = await prisma.dish.findMany({

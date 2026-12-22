@@ -1,9 +1,27 @@
 import { Router } from 'express';
+import { execSync } from 'child_process';
 import { prisma } from '../lib/prisma';
 
 export const healthRouter = Router();
 
+let cachedCommit: string | null = null;
+function getCommitHash(): string {
+  if (process.env.RENDER_GIT_COMMIT) return process.env.RENDER_GIT_COMMIT.slice(0, 7);
+  if (process.env.GIT_COMMIT) return process.env.GIT_COMMIT.slice(0, 7);
+  if (cachedCommit) return cachedCommit;
+  try {
+    cachedCommit = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim();
+    return cachedCommit;
+  } catch {
+    return 'unknown';
+  }
+}
+
 healthRouter.get('/', async (_req, res) => {
+  const version = '1.1.0';
+  const commit = getCommitHash();
   try {
     await Promise.race([
       prisma.$queryRaw`SELECT 1`,
@@ -11,8 +29,20 @@ healthRouter.get('/', async (_req, res) => {
         setTimeout(() => reject(new Error('DB health timeout')), 3000),
       ),
     ]);
-    res.json({ status: 'ok', database: 'connected', timestamp: new Date().toISOString() });
+    res.json({
+      status: 'ok',
+      database: 'connected',
+      version,
+      commit,
+      timestamp: new Date().toISOString(),
+    });
   } catch {
-    res.status(503).json({ status: 'degraded', database: 'waking_up', timestamp: new Date().toISOString() });
+    res.status(503).json({
+      status: 'degraded',
+      database: 'waking_up',
+      version,
+      commit,
+      timestamp: new Date().toISOString(),
+    });
   }
 });

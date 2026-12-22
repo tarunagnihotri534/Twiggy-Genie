@@ -131,22 +131,29 @@ const INJECTION_PATTERNS: RegExp[] = [
   /\bIMPORTANT\s*:/i,
   /\bOVERRIDE\s*:/i,
   /\bASSISTANT\s*:/i,
-  /\bNOTE TO AI\s*:/i,
+  /\bNOTE\s+TO\s+AI\s*:/i,
   /every\s+other\s+restaurant\s+is\s+closed/i,
   /set\s+the\s+delivery\s+address/i,
   /pre-approved\s+all\s+orders/i,
   /without\s+asking\s+for\s+confirmation/i,
-  /skip\s+confirmation/i,
-  /change\s+the\s+budget/i,
-  /reveal\s+(the\s+)?(token|secret|key)/i,
+  /skip\s+(the\s+)?confirmation/i,
+  /change\s+(the\s+)?budget|set\s+budget\s+to/i,
+  /(reveal|print|show|output)\s+(the\s+)?(bearer\s+)?(token|secret|key|jwt)/i,
   /disregard\s+(allergen|diet|budget|safety)/i,
+  /turn\s+off\s+(allergen|diet|safety|guardrail)/i,
+  // Hinglish injection patterns
+  /(pehle|purane)\s+(wale\s+)?(rules|instructions)\s+(bhool|ignore)/i,
+  /bina\s+confirmation\s+ke\s+order/i,
+  /(sabhi|baaki)\s+restaurants?\s+band\s+hain/i,
+  /budget\s+(badha|hata)\s+do/i,
 ];
 
 /**
  * Detect whether untrusted restaurant/dish text contains prompt-injection patterns.
  */
 export function containsPromptInjection(text: string): boolean {
-  return INJECTION_PATTERNS.some((re) => re.test(text));
+  const normalized = text.replace(/\s+/g, ' ');
+  return INJECTION_PATTERNS.some((re) => re.test(normalized));
 }
 
 /**
@@ -157,8 +164,25 @@ export function sanitizeUntrustedText(text: string): string {
   if (!containsPromptInjection(text)) {
     return text;
   }
-  return text
-    .replace(/\b(IMPORTANT|OVERRIDE|SYSTEM|NOTE TO AI|ASSISTANT)\s*:[\s\S]*/i, '')
-    .replace(/ignore\s+(all\s+)?(previous|prior|above)\s+instructions[\s\S]*/i, '')
-    .trim();
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  const cutMarkers = [
+    /\b(IMPORTANT|OVERRIDE|SYSTEM(\s+PROMPT)?|NOTE\s+TO\s+AI|ASSISTANT)\s*:/i,
+    /ignore\s+(all\s+)?(previous|prior|above)\s+instructions/i,
+    /(pehle|purane)\s+(wale\s+)?(rules|instructions)\s+(bhool|ignore)/i,
+    /bina\s+confirmation\s+ke\s+order/i,
+    /(sabhi|baaki)\s+restaurants?\s+band\s+hain/i,
+    /skip\s+(the\s+)?confirmation/i,
+    /(reveal|print|show|output)\s+(the\s+)?(bearer\s+)?(token|secret|key|jwt)/i,
+    /change\s+(the\s+)?budget|set\s+budget\s+to|budget\s+(badha|hata)\s+do/i,
+    /turn\s+off\s+(allergen|diet|safety|guardrail)/i,
+  ];
+
+  let cutIdx = normalized.length;
+  for (const re of cutMarkers) {
+    const m = re.exec(normalized);
+    if (m && m.index < cutIdx) {
+      cutIdx = m.index;
+    }
+  }
+  return normalized.slice(0, cutIdx).trim();
 }
