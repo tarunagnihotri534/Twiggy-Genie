@@ -4,23 +4,18 @@ Food ordering concierge that works from any MCP client over Streamable HTTP and 
 
 ## Table of Contents
 
-- [Live Links](#live-links)
-- [Demo](#demo)
-- [What It Is](#what-it-is)
-- [Features](#features)
-- [Safety Guarantees](#safety-guarantees)
-- [Quick Start for Reviewers](#quick-start-for-reviewers)
-- [MCP Tools](#mcp-tools)
-- [Run Locally](#run-locally)
-- [Tests and Evals](#tests-and-evals)
-- [Deployment](#deployment)
-- [Project Structure](#project-structure)
-- [Known Limitations and Next Steps](#known-limitations-and-next-steps)
-- [Tech Stack, License, and Credits](#tech-stack-license-and-credits)
+1. [Live Demo and Screenshots](#1-live-demo-and-screenshots)
+2. [Key Features](#2-key-features)
+3. [Architecture Diagram](#3-architecture-diagram)
+4. [Safety Guarantees](#4-safety-guarantees)
+5. [MCP Integration and Available Tools](#5-mcp-integration-and-available-tools)
+6. [Evaluation Results](#6-evaluation-results)
+7. [Installation and Deployment](#7-installation-and-deployment)
+8. [Limitations and License](#8-limitations-and-license)
 
 ---
 
-## Live Links
+## 1. Live Demo and Screenshots
 
 - **Web App (Vercel):** https://twiggy-genie-five.vercel.app
 - **API Health (Render):** https://twiggy-genie-9fud.onrender.com/health
@@ -28,10 +23,6 @@ Food ordering concierge that works from any MCP client over Streamable HTTP and 
 - **GitHub Repository:** https://github.com/tarunagnihotri534/Twiggy-Genie
 
 > Note: The API + MCP server runs on Render's free tier. If it has spun down due to inactivity, the first request may take up to ~60 seconds to wake.
-
----
-
-## Demo
 
 > **[Placeholder — Demo GIF / Screenshots Pending]**
 > Add a short screen recording or screenshots here showing:
@@ -42,13 +33,9 @@ Food ordering concierge that works from any MCP client over Streamable HTTP and 
 
 ---
 
-## What It Is
+## 2. Key Features
 
-Twiggy Genie solves safe, multi-client food ordering where an AI assistant cannot be trusted to enforce user constraints on its own. It pairs a seeded 120-restaurant, 3,000-dish Postgres database with a shared Commerce API, a Streamable HTTP MCP server at `/mcp`, and a Next.js web agent (`Genie`) that has zero direct database access. Every allergen, diet, budget, closed-restaurant, and confirmation rule is enforced in server code so external MCP clients and prompt-injected restaurant descriptions cannot bypass safety.
-
----
-
-## Features
+Twiggy Genie pairs a seeded 120-restaurant, 3,000-dish Postgres database with a shared Commerce API, a Streamable HTTP MCP server at `/mcp`, and a Next.js web agent (`Genie`) with zero direct database access.
 
 | Milestone / Track | Requirement | Status | Details |
 | --- | --- | --- | --- |
@@ -66,7 +53,24 @@ Twiggy Genie solves safe, multi-client food ordering where an AI assistant canno
 
 ---
 
-## Safety Guarantees
+## 3. Architecture Diagram
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full system design, ER model, confirmation sequence diagram, and guardrail tables.
+
+```mermaid
+flowchart LR
+  Browser["Browser (Next.js UI)"] -->|POST /api/chat| WebAgent["Genie Agent (Vercel AI SDK)"]
+  Browser -->|REST + Bearer JWT| API["Express Commerce & Auth API"]
+  ExtClient["External MCP Client / Inspector"] -->|Streamable HTTP + Bearer JWT| MCP["MCP Server (/mcp)"]
+  WebAgent -->|Streamable HTTP + Bearer JWT| MCP
+  API --> Service["Shared Commerce & Guardrails Layer"]
+  MCP --> Service
+  Service -->|Prisma ORM| DB[("Supabase Postgres")]
+```
+
+---
+
+## 4. Safety Guarantees
 
 All safety rules live in server code (`packages/shared/src/guardrails.ts` and `apps/server/src/services/commerce.ts`) and run identically for REST and MCP clients:
 
@@ -81,9 +85,9 @@ All safety rules live in server code (`packages/shared/src/guardrails.ts` and `a
 
 ---
 
-## Quick Start for Reviewers
+## 5. MCP Integration and Available Tools
 
-### 1. Get a Test Token
+### Get a Test Token
 
 Allowed `diet` values: `veg`, `jain`, `eggetarian`, `nonveg`.
 
@@ -100,7 +104,7 @@ $token = (Invoke-RestMethod -Method Post -Uri "https://twiggy-genie-9fud.onrende
 $token
 ```
 
-### 2. Connect MCP Inspector
+### Connect MCP Inspector
 
 1. Run `npx @modelcontextprotocol/inspector`
 2. Set **Transport Type** to `Streamable HTTP`
@@ -108,9 +112,9 @@ $token
 4. Under **Headers**, add `Authorization` = `Bearer <token>`
 5. Click **Connect** and inspect **Tools**.
 
-### 3. Connect Claude Desktop or Cursor
+### Connect Claude Desktop or Cursor
 
-Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the token from step 1):
+Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the token above):
 
 ```json
 {
@@ -125,7 +129,7 @@ Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the tok
 }
 ```
 
-### 4. Example Tool Sequence
+### Example Tool Sequence
 
 1. `search_restaurants` -> `{"city": "Bengaluru", "cuisine": "South Indian", "veg": true}`
 2. `get_menu` -> `{"restaurant_id": "R001"}`
@@ -135,13 +139,11 @@ Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the tok
 6. `place_order` -> `{"confirmation_id": "<confirmation_id>"}` (returns `order.id` and `status: "PLACED"`)
 7. `track_order` -> `{"order_id": "<order_id>"}`
 
----
-
-## MCP Tools
+### Available MCP Tools
 
 | Tool Name | Purpose | Key Inputs | Key Outputs | Possible Error Codes |
 | --- | --- | --- | --- | --- |
-| `search_restaurants` | Search restaurants in a city with filters and ETA | `city?`, `cuisine?`, `query?`, `veg?`, `maxPrice?`, `minRating?`, `maxEtaMinutes?`, `openOnly?` | `restaurants[]` (with `estimated_eta_minutes`, `description_untrusted`, `safe_dishes_count`) | `USER_NOT_FOUND`, `database_unavailable` |
+| `search_restaurants` | Search restaurants in a city with filters and ETA | `city?`, `cuisine?`, `query?`, `veg?`, `maxPrice?`, `minRating?`, `maxEtaMinutes?`, `openOnly?` | `restaurants[]` (`estimated_eta_minutes`, `description_untrusted`, `safe_dishes_count`) | `USER_NOT_FOUND`, `database_unavailable` |
 | `get_menu` | Fetch a restaurant's menu with profile `blocked_reason` flags | `restaurant_id`, `veg_type?`, `jain_friendly?`, `maxPrice?`, `maxSpice?` | `restaurant` (`description_untrusted`), `dishes[]` (`blocked_reason`, `estimated_eta_minutes`) | `RESTAURANT_NOT_FOUND`, `database_unavailable` |
 | `add_to_cart` | Add a dish to the user's cart after guardrail checks | `dish_id`, `quantity` (`1..20`) | `cart` (`items[]`, `totalAmount`, `estimatedEtaMinutes`) | `DISH_NOT_FOUND`, `restaurant_closed`, `allergen_blocked`, `diet_violation`, `different_restaurant_cart` |
 | `view_cart` | View current cart items, total, and ETA | `{}` | `cart` | `USER_NOT_FOUND`, `database_unavailable` |
@@ -152,53 +154,10 @@ Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the tok
 
 ---
 
-## Run Locally
-
-### Prerequisites
-- Node.js 20+ (verified on `v24.9.0`) and npm 10+
-- A Supabase Postgres database (or local Postgres)
-- A Google Gemini API key (or Groq API key)
-
-### Setup
-1. **Clone and install:**
-   ```bash
-   git clone https://github.com/tarunagnihotri534/Twiggy-Genie.git
-   cd Twiggy-Genie
-   npm install
-   ```
-2. **Configure environment variables:**
-   Copy `.env.example` to `.env` (and to `apps/web/.env.local` for Next.js).
-
-   | Variable | Description |
-   | --- | --- |
-   | `DATABASE_URL` | Postgres pooled connection URI (used by Prisma runtime) |
-   | `DIRECT_URL` | Postgres direct connection URI (used by Prisma `db push`) |
-   | `PORT` | Express API + MCP server port (defaults to `4000`) |
-   | `JWT_SECRET` | Secret key for signing and verifying 7-day JWT bearer tokens |
-   | `CORS_ORIGINS` | Comma-separated allowed browser origins for Express CORS |
-   | `LLM_PROVIDER` | `"gemini"` or `"groq"` |
-   | `GEMINI_API_KEY` | Google AI Studio API key (when `LLM_PROVIDER=gemini`) |
-   | `GROQ_API_KEY` | Groq API key (when `LLM_PROVIDER=groq`) |
-   | `NEXT_PUBLIC_API_URL` | Public URL of the Express server for browser fetches |
-   | `MCP_SERVER_URL` | Streamable HTTP URL of the MCP endpoint (`.../mcp`) |
-
-3. **Push schema and seed dataset (120 restaurants, 3,000 dishes):**
-   ```bash
-   npm run build:server
-   npx prisma db push --schema=apps/server/prisma/schema.prisma
-   npm run seed
-   ```
-4. **Start both servers:**
-   ```bash
-   npm run dev:server   # API + MCP on http://localhost:4000
-   npm run dev:web      # Next.js web app on http://localhost:3000
-   ```
-
----
-
-## Tests and Evals
+## 6. Evaluation Results
 
 ### Commands
+
 - **Unit, Guardrail, and Mocked MCP Trap Tests (30 tests):**
   ```bash
   npm run test:server
@@ -234,7 +193,49 @@ Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the tok
 
 ---
 
-## Deployment
+## 7. Installation and Deployment
+
+### Prerequisites
+- Node.js 20+ (verified on `v24.9.0`) and npm 10+
+- A Supabase Postgres database (or local Postgres)
+- A Google Gemini API key (or Groq API key)
+
+### Run Locally
+1. **Clone and install:**
+   ```bash
+   git clone https://github.com/tarunagnihotri534/Twiggy-Genie.git
+   cd Twiggy-Genie
+   npm install
+   ```
+2. **Configure environment variables:**
+   Copy `.env.example` to `.env` (and to `apps/web/.env.local` for Next.js).
+
+   | Variable | Description |
+   | --- | --- |
+   | `DATABASE_URL` | Postgres pooled connection URI (used by Prisma runtime) |
+   | `DIRECT_URL` | Postgres direct connection URI (used by Prisma `db push`) |
+   | `PORT` | Express API + MCP server port (defaults to `4000`) |
+   | `JWT_SECRET` | Secret key for signing and verifying 7-day JWT bearer tokens |
+   | `CORS_ORIGINS` | Comma-separated allowed browser origins for Express CORS |
+   | `LLM_PROVIDER` | `"gemini"` or `"groq"` |
+   | `GEMINI_API_KEY` | Google AI Studio API key (when `LLM_PROVIDER=gemini`) |
+   | `GROQ_API_KEY` | Groq API key (when `LLM_PROVIDER=groq`) |
+   | `NEXT_PUBLIC_API_URL` | Public URL of the Express server for browser fetches |
+   | `MCP_SERVER_URL` | Streamable HTTP URL of the MCP endpoint (`.../mcp`) |
+
+3. **Push schema and seed dataset (120 restaurants, 3,000 dishes):**
+   ```bash
+   npm run build:server
+   npx prisma db push --schema=apps/server/prisma/schema.prisma
+   npm run seed
+   ```
+4. **Start both servers:**
+   ```bash
+   npm run dev:server   # API + MCP on http://localhost:4000
+   npm run dev:web      # Next.js web app on http://localhost:3000
+   ```
+
+### Deployment
 
 | Service | Platform | Root / Config | Required Env Var Names |
 | --- | --- | --- | --- |
@@ -244,9 +245,7 @@ Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the tok
 
 > **Uptime Note:** Render free tier spins down after 15 minutes of inactivity. `GET /health` is lightweight (3s DB timeout) and can be pinged by an uptime monitor; the web app also pre-warms `/health` on landing and displays `"Waking the kitchen, one moment..."` during cold starts.
 
----
-
-## Project Structure
+### Project Structure
 
 ```text
 twiggy-genie/
@@ -264,17 +263,14 @@ twiggy-genie/
 
 ---
 
-## Known Limitations and Next Steps
+## 8. Limitations and License
 
+### Known Limitations
 - **Cart Removal via MCP:** The 8 required MCP tools do not include a `remove_from_cart` tool, so if an external MCP client adds an over-budget item, it can be cleared/edited via REST (`PATCH /api/cart/items/:dish_id` or `DELETE /api/cart`) rather than MCP.
-- **Render Free-Tier Cold Starts:** First request after idle takes ~45–60s unless kept warm with an external `/health` ping.
+- **Render Free-Tier Cold Starts:** First request after idle takes ~45–60s unless kept warm via an external `/health` ping.
 - **Hinglish Eval Coverage:** Hinglish `"haan"` confirmation is tested in unit tests and live `/api/chat` checks, but `data/intents.json` contains English intents only.
-- **Next Steps:** Add a dedicated Hinglish eval set, and run `npm run eval` across all 40 intents on a higher-RPM tier.
 
----
-
-## Tech Stack, License, and Credits
-
+### Tech Stack, License, and Credits
 - **Tech Stack:** TypeScript, Node.js, Express, Prisma, Supabase Postgres, `@modelcontextprotocol/sdk`, Zod, Next.js 15, Tailwind CSS, Framer Motion, Vercel AI SDK, Vitest.
 - **License:** No explicit `LICENSE` file is present in this repository (hackathon submission).
 - **Credits:** Built by Tarun Agnihotri for India AI Open (Round 2 — Twiggy Genie).
