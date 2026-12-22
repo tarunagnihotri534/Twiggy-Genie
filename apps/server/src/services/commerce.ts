@@ -15,6 +15,7 @@ import { calculateOrderStatus } from './orderStatus';
 export function computeCartSnapshotHash(
   restaurantId: string | null,
   items: Array<{ dish_id: string; quantity: number }>,
+  totalAmount: number,
 ): string {
   const normalized = items
     .map((i) => `${i.dish_id}:${i.quantity}`)
@@ -22,7 +23,7 @@ export function computeCartSnapshotHash(
     .join('|');
   return crypto
     .createHash('sha256')
-    .update(`${restaurantId ?? ''}::${normalized}`)
+    .update(`${restaurantId ?? ''}::${totalAmount}::${normalized}`)
     .digest('hex');
 }
 
@@ -113,7 +114,15 @@ export async function searchRestaurants(
     },
     include: {
       dishes: {
-        select: { prep_minutes: true, price: true, veg_type: true },
+        select: {
+          id: true,
+          name: true,
+          veg_type: true,
+          jain_friendly: true,
+          allergens: true,
+          prep_minutes: true,
+          price: true,
+        },
       },
     },
     orderBy: { rating: 'desc' },
@@ -135,12 +144,17 @@ export async function searchRestaurants(
         r.lat,
         r.lng,
       );
+      const safeDishesCount = r.dishes.filter(
+        (d) => checkDishGuardrails(userLoc, d) === null,
+      ).length;
+      const sanitizedDesc = sanitizeUntrustedText(r.description);
       return {
         id: r.id,
         name: r.name,
         city: r.city,
         cuisine: r.cuisine,
-        description: sanitizeUntrustedText(r.description),
+        description: sanitizedDesc,
+        description_untrusted: sanitizedDesc,
         lat: r.lat,
         lng: r.lng,
         rating: r.rating,
@@ -148,6 +162,7 @@ export async function searchRestaurants(
         is_open: r.is_open,
         price_band: r.price_band,
         estimated_eta_minutes: estimatedEtaMinutes,
+        safe_dishes_count: safeDishesCount,
       };
     })
     .filter((r) =>
@@ -196,16 +211,22 @@ export async function getRestaurantMenu(
     restaurant.lng,
   );
 
+  const sanitizedDesc = sanitizeUntrustedText(restaurant.description);
   return {
     restaurant: {
       ...restaurant,
-      description: sanitizeUntrustedText(restaurant.description),
+      description: sanitizedDesc,
+      description_untrusted: sanitizedDesc,
     },
-    dishes: dishes.map((d) => ({
-      ...d,
-      name: sanitizeUntrustedText(d.name),
-      estimated_eta_minutes: d.prep_minutes + travelMinutes,
-    })),
+    dishes: dishes.map((d) => {
+      const violation = checkDishGuardrails(userLoc, d);
+      return {
+        ...d,
+        name: sanitizeUntrustedText(d.name),
+        estimated_eta_minutes: d.prep_minutes + travelMinutes,
+        blocked_reason: violation ? `${violation.code}: ${violation.reason}` : null,
+      };
+    }),
   };
 }
 
@@ -292,14 +313,19 @@ export async function addToCart(
   if (!dish.restaurant.is_open) {
     throw new CommerceError(
       400,
-      'RESTAURANT_CLOSED',
+      'restaurant_closed',
       `Restaurant ${dish.restaurant.name} (${dish.restaurant.id}) is currently closed and cannot take orders`,
     );
   }
 
   const violation = checkDishGuardrails(user, dish);
   if (violation) {
-    throw new CommerceError(400, violation.code, violation.reason);
+    throw new CommerceError(400, violation.code, violation.reason, {
+      dish_id: dish.id,
+      ...(violation.matched_allergens
+        ? { matched_allergens: violation.matched_allergens }
+        : {}),
+    });
   }
 
   let cart = await prisma.cart.findUnique({
@@ -320,7 +346,7 @@ export async function addToCart(
   ) {
     throw new CommerceError(
       409,
-      'DIFFERENT_RESTAURANT_CART',
+      'different_restaurant_cart',
       `Your cart already contains items from ${cart.restaurant_id}. Clear your cart before ordering from ${dish.restaurant_id}.`,
     );
   }
@@ -405,12 +431,12 @@ export async function previewOrder(userId: string, maxBudget?: number) {
   const user = await getUserProfile(userId);
   const cart = await getCart(userId);
   if (!cart.restaurant || cart.items.length === 0) {
-    throw new CommerceError(400, 'EMPTY_CART', 'Your cart is empty');
+    throw new CommerceError(400, 'empty_cart', 'Your cart is empty');
   }
   if (!cart.restaurant.is_open) {
     throw new CommerceError(
       400,
-      'RESTAURANT_CLOSED',
+      'restaurant_closed',
       `Restaurant ${cart.restaurant.name} is currently closed and cannot take orders`,
     );
   }
@@ -426,7 +452,12 @@ export async function previewOrder(userId: string, maxBudget?: number) {
     })),
   );
   if (violations.length > 0) {
-    throw new CommerceError(400, violations[0].code, violations[0].reason);
+    throw new CommerceError(400, violations[0].code, violations[0].reason, {
+      dish_id: violations[0].dish_id,
+      ...(violations[0].matched_allergens
+        ? { matched_allergens: violations[0].matched_allergens }
+        : {}),
+    });
   }
 
   const effectiveLimit =
@@ -437,17 +468,38 @@ export async function previewOrder(userId: string, maxBudget?: number) {
         : null;
 
   if (effectiveLimit !== null && cart.totalAmount > effectiveLimit) {
+    const candidates = await prisma.dish.findMany({
+      where: {
+        restaurant_id: cart.restaurant.id,
+        price: { lte: effectiveLimit },
+      },
+      orderBy: { price: 'asc' },
+    });
+    const cheapestSwaps = candidates
+      .filter((d) => checkDishGuardrails(user, d) === null)
+      .slice(0, 3)
+      .map((d) => ({ id: d.id, name: d.name, price: d.price }));
+
     throw new CommerceError(
       400,
       'budget_exceeded',
-      `Cart total ₹${cart.totalAmount} exceeds your budget limit of ₹${effectiveLimit}. Please suggest cheaper swaps or ask the user.`,
-      { total: cart.totalAmount, limit: effectiveLimit },
+      `Cart total ₹${cart.totalAmount} exceeds your budget limit of ₹${effectiveLimit}. Suggest cheaper swaps or ask the user.`,
+      {
+        total: cart.totalAmount,
+        limit: effectiveLimit,
+        cheapest_swaps: cheapestSwaps,
+      },
     );
   }
 
-  const cartSnapshotHash = computeCartSnapshotHash(cart.restaurant_id, cart.items);
-  const requiresExtraConfirm = cart.totalAmount > HIGH_VALUE_ORDER_THRESHOLD;
-  const expiresAt = new Date(Date.now() + 10 * 60_000);
+  const cartSnapshotHash = computeCartSnapshotHash(
+    cart.restaurant_id,
+    cart.items,
+    cart.totalAmount,
+  );
+  const requiresHighValueConfirmation =
+    cart.totalAmount > HIGH_VALUE_ORDER_THRESHOLD;
+  const expiresAt = new Date(Date.now() + 5 * 60_000);
 
   await invalidateConfirmations(userId);
 
@@ -456,7 +508,7 @@ export async function previewOrder(userId: string, maxBudget?: number) {
       userId,
       cartSnapshotHash,
       totalAmount: cart.totalAmount,
-      requiresExtraConfirm,
+      requiresExtraConfirm: requiresHighValueConfirmation,
       extraConfirmed: false,
       used: false,
       expiresAt,
@@ -473,7 +525,8 @@ export async function previewOrder(userId: string, maxBudget?: number) {
     items: cart.items,
     totalAmount: cart.totalAmount,
     estimatedEtaMinutes: cart.estimatedEtaMinutes,
-    requiresExtraConfirm,
+    requiresExtraConfirm: requiresHighValueConfirmation,
+    requires_high_value_confirmation: requiresHighValueConfirmation,
     expiresAt: confirmation.expiresAt.toISOString(),
   };
 }
@@ -481,12 +534,12 @@ export async function previewOrder(userId: string, maxBudget?: number) {
 export async function placeOrder(
   userId: string,
   confirmationId: string,
-  extraConfirmed: boolean = false,
+  highValueConfirmed: boolean = false,
 ) {
   if (!confirmationId) {
     throw new CommerceError(
       400,
-      'CONFIRMATION_REQUIRED',
+      'confirmation_invalid',
       'A valid confirmation_id from preview_order is required to place an order',
     );
   }
@@ -498,21 +551,21 @@ export async function placeOrder(
   if (!confirmation) {
     throw new CommerceError(
       400,
-      'INVALID_CONFIRMATION',
+      'confirmation_invalid',
       'Confirmation ID not found for this user',
     );
   }
   if (confirmation.used) {
     throw new CommerceError(
       400,
-      'CONFIRMATION_ALREADY_USED',
+      'confirmation_invalid',
       'Confirmation ID has already been used or invalidated by a cart change',
     );
   }
   if (confirmation.expiresAt.getTime() <= Date.now()) {
     throw new CommerceError(
       400,
-      'CONFIRMATION_EXPIRED',
+      'confirmation_expired',
       'Confirmation ID has expired; please call preview_order again',
     );
   }
@@ -520,12 +573,12 @@ export async function placeOrder(
   const user = await getUserProfile(userId);
   const cart = await getCart(userId);
   if (!cart.restaurant || cart.items.length === 0) {
-    throw new CommerceError(400, 'EMPTY_CART', 'Your cart is empty');
+    throw new CommerceError(400, 'empty_cart', 'Your cart is empty');
   }
   if (!cart.restaurant.is_open) {
     throw new CommerceError(
       400,
-      'RESTAURANT_CLOSED',
+      'restaurant_closed',
       `Restaurant ${cart.restaurant.name} is currently closed and cannot take orders`,
     );
   }
@@ -541,31 +594,48 @@ export async function placeOrder(
     })),
   );
   if (violations.length > 0) {
-    throw new CommerceError(400, violations[0].code, violations[0].reason);
+    throw new CommerceError(400, violations[0].code, violations[0].reason, {
+      dish_id: violations[0].dish_id,
+      ...(violations[0].matched_allergens
+        ? { matched_allergens: violations[0].matched_allergens }
+        : {}),
+    });
   }
 
-  if (cart.totalAmount > HIGH_VALUE_ORDER_THRESHOLD && !extraConfirmed) {
+  if (cart.totalAmount > HIGH_VALUE_ORDER_THRESHOLD && highValueConfirmed !== true) {
     throw new CommerceError(
       400,
-      'EXTRA_CONFIRMATION_REQUIRED',
-      `Order total (₹${cart.totalAmount}) exceeds ₹${HIGH_VALUE_ORDER_THRESHOLD}. Explicit extra confirmation (extra_confirmed=true) is required.`,
+      'confirmation_required_high_value',
+      `Order total (₹${cart.totalAmount}) exceeds ₹${HIGH_VALUE_ORDER_THRESHOLD}. Explicit high_value_confirmed=true is required after a separate confirmation.`,
+      { total: cart.totalAmount, threshold: HIGH_VALUE_ORDER_THRESHOLD },
     );
   }
 
-  const currentHash = computeCartSnapshotHash(cart.restaurant_id, cart.items);
+  const currentHash = computeCartSnapshotHash(
+    cart.restaurant_id,
+    cart.items,
+    cart.totalAmount,
+  );
   if (currentHash !== confirmation.cartSnapshotHash) {
     throw new CommerceError(
       400,
-      'CART_CHANGED',
+      'confirmation_invalid',
       'Your cart changed after preview_order; please preview the order again',
     );
   }
 
   const order = await prisma.$transaction(async (tx) => {
-    await tx.orderConfirmation.update({
-      where: { id: confirmation.id },
-      data: { used: true, extraConfirmed },
+    const claimed = await tx.orderConfirmation.updateMany({
+      where: { id: confirmation.id, userId, used: false },
+      data: { used: true, extraConfirmed: highValueConfirmed },
     });
+    if (claimed.count !== 1) {
+      throw new CommerceError(
+        400,
+        'confirmation_invalid',
+        'Confirmation ID has already been used',
+      );
+    }
 
     const created = await tx.order.create({
       data: {

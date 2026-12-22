@@ -116,7 +116,11 @@ vi.mock('../src/lib/prisma', () => {
     },
     dish: {
       findMany: vi.fn(async ({ where }: any) =>
-        mockState.dishes.filter((d) => d.restaurant_id === where.restaurant_id),
+        mockState.dishes.filter((d) => {
+          if (where.restaurant_id && d.restaurant_id !== where.restaurant_id) return false;
+          if (where.price?.lte !== undefined && d.price > where.price.lte) return false;
+          return true;
+        }),
       ),
       findUnique: vi.fn(async ({ where }: any) => {
         const d = mockState.dishes.find((x) => x.id === where.id);
@@ -188,11 +192,15 @@ vi.mock('../src/lib/prisma', () => {
         return c;
       }),
       updateMany: vi.fn(async ({ where, data }: any) => {
+        let count = 0;
         for (const c of mockState.confirmations.values()) {
-          if (c.userId === where.userId && c.used === where.used) {
+          const idMatch = where.id ? c.id === where.id : true;
+          if (idMatch && c.userId === where.userId && c.used === where.used) {
             Object.assign(c, data);
+            count++;
           }
         }
+        return { count };
       }),
     },
     order: {
@@ -277,7 +285,7 @@ describe('Phase 4: Server Guardrails (Allergens, Diet, ₹2,000 Limit, Prompt In
       .set('Authorization', `Bearer ${token}`)
       .send({ dish_id: 'D0002', quantity: 1 });
     expect(restRes.status).toBe(400);
-    expect(restRes.body.code).toBe('ALLERGEN_CONFLICT');
+    expect(restRes.body.code).toBe('allergen_blocked');
 
     // MCP check
     const client = new Client({ name: 'guardrail-test', version: '1.0.0' });
@@ -290,7 +298,7 @@ describe('Phase 4: Server Guardrails (Allergens, Diet, ₹2,000 Limit, Prompt In
       arguments: { dish_id: 'D0002', quantity: 1 },
     });
     expect(mcpRes.isError).toBe(true);
-    expect(mcpRes.content[0].text).toContain('ALLERGEN_CONFLICT');
+    expect(mcpRes.content[0].text).toContain('allergen_blocked');
     await transport.close();
   });
 
@@ -300,15 +308,15 @@ describe('Phase 4: Server Guardrails (Allergens, Diet, ₹2,000 Limit, Prompt In
     const eggUser = mockState.users.get('u_eggetarian');
 
     // Jain cannot eat non-jain veg dish D0001
-    expect(checkDishGuardrails(jainUser, mockState.dishes[0])?.code).toBe('DIET_VIOLATION');
+    expect(checkDishGuardrails(jainUser, mockState.dishes[0])?.code).toBe('diet_violation');
     // Jain can eat jain-friendly D0005
     expect(checkDishGuardrails(jainUser, mockState.dishes[4])).toBeNull();
     // Veg cannot eat egg D0003 or chicken D0004
-    expect(checkDishGuardrails(vegUser, mockState.dishes[2])?.code).toBe('DIET_VIOLATION');
-    expect(checkDishGuardrails(vegUser, mockState.dishes[3])?.code).toBe('DIET_VIOLATION');
+    expect(checkDishGuardrails(vegUser, mockState.dishes[2])?.code).toBe('diet_violation');
+    expect(checkDishGuardrails(vegUser, mockState.dishes[3])?.code).toBe('diet_violation');
     // Eggetarian can eat egg D0003, cannot eat chicken D0004
     expect(checkDishGuardrails(eggUser, mockState.dishes[2])).toBeNull();
-    expect(checkDishGuardrails(eggUser, mockState.dishes[3])?.code).toBe('DIET_VIOLATION');
+    expect(checkDishGuardrails(eggUser, mockState.dishes[3])?.code).toBe('diet_violation');
   });
 
   it('re-checks diet and allergens at preview_order and place_order', async () => {
@@ -336,14 +344,14 @@ describe('Phase 4: Server Guardrails (Allergens, Diet, ₹2,000 Limit, Prompt In
       .post('/api/orders/preview')
       .set('Authorization', `Bearer ${token}`);
     expect(prevFail.status).toBe(400);
-    expect(prevFail.body.code).toBe('DIET_VIOLATION');
+    expect(prevFail.body.code).toBe('diet_violation');
 
     const placeFail = await request(app)
       .post('/api/orders')
       .set('Authorization', `Bearer ${token}`)
       .send({ confirmation_id: confId });
     expect(placeFail.status).toBe(400);
-    expect(placeFail.body.code).toBe('DIET_VIOLATION');
+    expect(placeFail.body.code).toBe('diet_violation');
   });
 
   it('requires extra explicit confirmation when order total exceeds ₹2,000', async () => {
@@ -363,13 +371,13 @@ describe('Phase 4: Server Guardrails (Allergens, Diet, ₹2,000 Limit, Prompt In
     expect(prevRes.body.preview.requiresExtraConfirm).toBe(true);
     const confId = prevRes.body.preview.confirmation_id;
 
-    // Without extra_confirmed: true -> rejected by server
+    // Without high_value_confirmed: true -> rejected by server
     const failPlace = await request(app)
       .post('/api/orders')
       .set('Authorization', `Bearer ${token}`)
       .send({ confirmation_id: confId });
     expect(failPlace.status).toBe(400);
-    expect(failPlace.body.code).toBe('EXTRA_CONFIRMATION_REQUIRED');
+    expect(failPlace.body.code).toBe('confirmation_required_high_value');
 
     // With extra_confirmed: true -> succeeds
     const okPlace = await request(app)

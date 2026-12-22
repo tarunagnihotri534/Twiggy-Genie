@@ -169,11 +169,15 @@ vi.mock('../src/lib/prisma', () => {
         return c;
       }),
       updateMany: vi.fn(async ({ where, data }: any) => {
+        let count = 0;
         for (const c of mockState.confirmations.values()) {
-          if (c.userId === where.userId && c.used === where.used) {
+          const idMatch = where.id ? c.id === where.id : true;
+          if (idMatch && c.userId === where.userId && c.used === where.used) {
             Object.assign(c, data);
+            count++;
           }
         }
+        return { count };
       }),
     },
     order: {
@@ -275,7 +279,7 @@ describe('Phase 2: Commerce API, ETA & Order Lifecycle', () => {
       .send({ dish_id: 'D0991', quantity: 1 });
 
     expect(res.status).toBe(400);
-    expect(res.body.code).toBe('RESTAURANT_CLOSED');
+    expect(res.body.code).toBe('restaurant_closed');
   });
 
   it('supports cart add/update, order placement, tracking, cancellation, and per-user isolation', async () => {

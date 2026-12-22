@@ -133,8 +133,9 @@ commerceRouter.post('/orders', async (req: AuthenticatedRequest, res) => {
   try {
     const confirmationId =
       typeof req.body?.confirmation_id === 'string' ? req.body.confirmation_id : '';
-    const extraConfirmed = Boolean(req.body?.extra_confirmed);
-    const order = await placeOrder(req.userId!, confirmationId, extraConfirmed);
+    const highValueConfirmed =
+      req.body?.high_value_confirmed === true || req.body?.extra_confirmed === true;
+    const order = await placeOrder(req.userId!, confirmationId, highValueConfirmed);
     res.status(201).json({ order });
   } catch (err) {
     handleError(res, err);

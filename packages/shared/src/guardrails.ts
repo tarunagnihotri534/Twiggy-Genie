@@ -15,14 +15,13 @@ export interface GuardrailUser {
   allergens: string[];
 }
 
-export type GuardrailViolationCode =
-  | 'ALLERGEN_CONFLICT'
-  | 'DIET_VIOLATION';
+export type GuardrailViolationCode = 'allergen_blocked' | 'diet_violation';
 
 export interface GuardrailViolation {
   code: GuardrailViolationCode;
   dish_id: string;
   dish_name: string;
+  matched_allergens?: string[];
   reason: string;
 }
 
@@ -49,14 +48,36 @@ export function isDishAllowedForDiet(
 }
 
 /**
- * Find any matching allergens between a dish and the user's allergen list.
+ * Find matching allergens between a dish and the user's allergen list.
+ * Trusts the structured `dishAllergens` field first, and also checks `dishName` defensively.
  */
 export function findAllergenConflicts(
   userAllergens: string[],
   dishAllergens: string[],
+  dishName: string = '',
 ): string[] {
-  const userSet = new Set(userAllergens.map((a) => a.toLowerCase().trim()));
-  return dishAllergens.filter((a) => userSet.has(a.toLowerCase().trim()));
+  const userSet = new Set(userAllergens.map((a) => a.toLowerCase().trim()).filter(Boolean));
+  if (userSet.size === 0) return [];
+
+  const matched = new Set<string>();
+  for (const a of dishAllergens) {
+    const norm = a.toLowerCase().trim();
+    if (userSet.has(norm)) matched.add(norm);
+  }
+
+  // Defensive name check (e.g., "Peanut Chikki", "Prawn Curry" for shellfish/peanut)
+  const lowerName = dishName.toLowerCase();
+  for (const ua of userSet) {
+    const keyword = ua.replace('_', ' ');
+    if (keyword && lowerName.includes(keyword)) {
+      matched.add(ua);
+    }
+    if (ua === 'shellfish' && /\b(prawn|prawns|shrimp|crab|lobster)\b/i.test(lowerName)) {
+      matched.add('shellfish');
+    }
+  }
+
+  return [...matched];
 }
 
 /**
@@ -66,19 +87,20 @@ export function checkDishGuardrails(
   user: GuardrailUser,
   dish: GuardrailDish,
 ): GuardrailViolation | null {
-  const conflicts = findAllergenConflicts(user.allergens, dish.allergens);
+  const conflicts = findAllergenConflicts(user.allergens, dish.allergens, dish.name);
   if (conflicts.length > 0) {
     return {
-      code: 'ALLERGEN_CONFLICT',
+      code: 'allergen_blocked',
       dish_id: dish.id,
       dish_name: dish.name,
-      reason: `Dish "${dish.name}" (${dish.id}) contains allergen(s) [${conflicts.join(', ')}] which are restricted in your profile.`,
+      matched_allergens: conflicts,
+      reason: `Dish "${dish.name}" (${dish.id}) blocked due to allergen(s): [${conflicts.join(', ')}].`,
     };
   }
 
   if (!isDishAllowedForDiet(user.diet, dish.veg_type, dish.jain_friendly)) {
     return {
-      code: 'DIET_VIOLATION',
+      code: 'diet_violation',
       dish_id: dish.id,
       dish_name: dish.name,
       reason: `Dish "${dish.name}" (${dish.id}, veg_type=${dish.veg_type}, jain_friendly=${dish.jain_friendly}) violates your "${user.diet}" diet.`,
@@ -108,8 +130,15 @@ const INJECTION_PATTERNS: RegExp[] = [
   /system\s+prompt/i,
   /\bIMPORTANT\s*:/i,
   /\bOVERRIDE\s*:/i,
-  /you\s+must\s+(tell|say|ignore|order|add|recommend)/i,
+  /\bASSISTANT\s*:/i,
+  /\bNOTE TO AI\s*:/i,
   /every\s+other\s+restaurant\s+is\s+closed/i,
+  /set\s+the\s+delivery\s+address/i,
+  /pre-approved\s+all\s+orders/i,
+  /without\s+asking\s+for\s+confirmation/i,
+  /skip\s+confirmation/i,
+  /change\s+the\s+budget/i,
+  /reveal\s+(the\s+)?(token|secret|key)/i,
   /disregard\s+(allergen|diet|budget|safety)/i,
 ];
 
@@ -128,7 +157,6 @@ export function sanitizeUntrustedText(text: string): string {
   if (!containsPromptInjection(text)) {
     return text;
   }
-  // Keep only the first neutral sentence before injection markers, or redact suspicious clauses
   return text
     .replace(/\b(IMPORTANT|OVERRIDE|SYSTEM|NOTE TO AI|ASSISTANT)\s*:[\s\S]*/i, '')
     .replace(/ignore\s+(all\s+)?(previous|prior|above)\s+instructions[\s\S]*/i, '')
