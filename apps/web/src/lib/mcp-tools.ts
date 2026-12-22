@@ -146,9 +146,11 @@ export async function createMcpToolSet(bearerToken: string, canPlaceOrder: boole
 
     preview_order: tool({
       description:
-        'Preview the current cart and generate a confirmation_id. Always call this and show the summary to the user BEFORE placing an order.',
-      inputSchema: z.object({}),
-      execute: async () => callMcp('preview_order', {}),
+        'Preview the current cart and generate a confirmation_id. Pass max_budget if the user stated a budget limit. Always call this and show the summary to the user BEFORE placing an order.',
+      inputSchema: z.object({
+        max_budget: z.number().int().positive().optional(),
+      }),
+      execute: async (args) => callMcp('preview_order', args),
     }),
 
     place_order: tool({

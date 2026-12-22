@@ -107,7 +107,11 @@ function formatToolError(err: unknown) {
       content: [
         {
           type: 'text' as const,
-          text: JSON.stringify({ error: err.message, code: err.code }),
+          text: JSON.stringify({
+            error: err.message,
+            code: err.code,
+            ...(err.details ?? {}),
+          }),
         },
       ],
     };
@@ -236,8 +240,10 @@ export function createMcpServerForUser(userId: string): McpServer {
     'preview_order',
     {
       description:
-        'Preview the current cart and generate a single-use, expiring confirmation_id tied to this exact cart.',
-      inputSchema: {},
+        'Preview the current cart and generate a single-use, expiring confirmation_id tied to this exact cart. Pass max_budget if the user stated a budget limit (also checks user defaultBudget).',
+      inputSchema: {
+        max_budget: z.number().int().positive().optional(),
+      },
       outputSchema: {
         confirmation_id: z.string(),
         restaurant: z.object({
@@ -252,9 +258,9 @@ export function createMcpServerForUser(userId: string): McpServer {
         expiresAt: z.string(),
       },
     },
-    async () => {
+    async ({ max_budget }) => {
       try {
-        const preview = await previewOrder(userId);
+        const preview = await previewOrder(userId, max_budget);
         return formatToolResult(preview);
       } catch (err) {
         return formatToolError(err);

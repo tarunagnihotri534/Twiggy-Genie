@@ -38,6 +38,7 @@ export class CommerceError extends Error {
     public statusCode: number,
     public code: string,
     message: string,
+    public details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'CommerceError';
@@ -47,7 +48,15 @@ export class CommerceError extends Error {
 async function getUserProfile(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, city: true, lat: true, lng: true, diet: true, allergens: true },
+    select: {
+      id: true,
+      city: true,
+      lat: true,
+      lng: true,
+      diet: true,
+      allergens: true,
+      defaultBudget: true,
+    },
   });
   if (!user) {
     throw new CommerceError(404, 'USER_NOT_FOUND', 'User not found');
@@ -60,6 +69,7 @@ async function getUserProfile(userId: string) {
     lng: user.lng ?? fallback?.lng ?? null,
     diet: user.diet ?? 'nonveg',
     allergens: user.allergens ?? [],
+    defaultBudget: user.defaultBudget ?? null,
   };
 }
 
@@ -391,7 +401,7 @@ export async function clearCart(userId: string) {
   return getCart(userId);
 }
 
-export async function previewOrder(userId: string) {
+export async function previewOrder(userId: string, maxBudget?: number) {
   const user = await getUserProfile(userId);
   const cart = await getCart(userId);
   if (!cart.restaurant || cart.items.length === 0) {
@@ -417,6 +427,22 @@ export async function previewOrder(userId: string) {
   );
   if (violations.length > 0) {
     throw new CommerceError(400, violations[0].code, violations[0].reason);
+  }
+
+  const effectiveLimit =
+    typeof maxBudget === 'number' && maxBudget > 0
+      ? maxBudget
+      : typeof user.defaultBudget === 'number' && user.defaultBudget > 0
+        ? user.defaultBudget
+        : null;
+
+  if (effectiveLimit !== null && cart.totalAmount > effectiveLimit) {
+    throw new CommerceError(
+      400,
+      'budget_exceeded',
+      `Cart total ₹${cart.totalAmount} exceeds your budget limit of ₹${effectiveLimit}. Please suggest cheaper swaps or ask the user.`,
+      { total: cart.totalAmount, limit: effectiveLimit },
+    );
   }
 
   const cartSnapshotHash = computeCartSnapshotHash(cart.restaurant_id, cart.items);

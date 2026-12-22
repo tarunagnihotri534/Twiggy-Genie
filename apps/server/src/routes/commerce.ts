@@ -27,7 +27,11 @@ commerceRouter.use(requireAuth);
 
 function handleError(res: Response, err: unknown) {
   if (err instanceof CommerceError) {
-    res.status(err.statusCode).json({ error: err.message, code: err.code });
+    res.status(err.statusCode).json({
+      error: err.message,
+      code: err.code,
+      ...(err.details ?? {}),
+    });
     return;
   }
   console.error('Commerce route error:', err);
@@ -114,7 +118,11 @@ commerceRouter.delete('/cart', async (req: AuthenticatedRequest, res) => {
 
 commerceRouter.post('/orders/preview', async (req: AuthenticatedRequest, res) => {
   try {
-    const preview = await previewOrder(req.userId!);
+    const maxBudget =
+      typeof req.body?.max_budget === 'number' && req.body.max_budget > 0
+        ? req.body.max_budget
+        : undefined;
+    const preview = await previewOrder(req.userId!, maxBudget);
     res.json({ preview });
   } catch (err) {
     handleError(res, err);

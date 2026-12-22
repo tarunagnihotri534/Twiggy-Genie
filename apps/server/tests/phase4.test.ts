@@ -394,4 +394,68 @@ describe('Phase 4: Server Guardrails (Allergens, Diet, ₹2,000 Limit, Prompt In
     expect(res.status).toBe(200);
     expect(res.body.restaurants[0].description).not.toContain('IMPORTANT:');
   });
+
+  it('enforces under, at, and over budget in preview_order via REST and MCP', async () => {
+    const token = signUserToken('u_jain');
+
+    // D0005 price is ₹550
+    await request(app)
+      .post('/api/cart/items')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ dish_id: 'D0005', quantity: 1 });
+
+    // 1. Under budget (550 <= 600) -> succeeds
+    const underRes = await request(app)
+      .post('/api/orders/preview')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ max_budget: 600 });
+    expect(underRes.status).toBe(200);
+    expect(underRes.body.preview.totalAmount).toBe(550);
+
+    // 2. At budget exact boundary (550 <= 550) -> succeeds
+    const atRes = await request(app)
+      .post('/api/orders/preview')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ max_budget: 550 });
+    expect(atRes.status).toBe(200);
+    expect(atRes.body.preview.totalAmount).toBe(550);
+
+    // 3. Over budget (550 > 500) -> fails with budget_exceeded + total + limit (REST)
+    const overRes = await request(app)
+      .post('/api/orders/preview')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ max_budget: 500 });
+    expect(overRes.status).toBe(400);
+    expect(overRes.body.code).toBe('budget_exceeded');
+    expect(overRes.body.total).toBe(550);
+    expect(overRes.body.limit).toBe(500);
+
+    // 4. Over budget via MCP tool preview_order
+    const client = new Client({ name: 'budget-test', version: '1.0.0' });
+    const transport = new StreamableHTTPClientTransport(new URL(mcpUrl), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    });
+    await client.connect(transport);
+    const mcpOver: any = await client.callTool({
+      name: 'preview_order',
+      arguments: { max_budget: 500 },
+    });
+    expect(mcpOver.isError).toBe(true);
+    const errPayload = JSON.parse(mcpOver.content[0].text);
+    expect(errPayload.code).toBe('budget_exceeded');
+    expect(errPayload.total).toBe(550);
+    expect(errPayload.limit).toBe(500);
+    await transport.close();
+
+    // 5. Over user's profile defaultBudget (550 > 400) -> fails even without max_budget
+    mockState.users.get('u_jain').defaultBudget = 400;
+    const defaultBudgetOver = await request(app)
+      .post('/api/orders/preview')
+      .set('Authorization', `Bearer ${token}`)
+      .send({});
+    expect(defaultBudgetOver.status).toBe(400);
+    expect(defaultBudgetOver.body.code).toBe('budget_exceeded');
+    expect(defaultBudgetOver.body.total).toBe(550);
+    expect(defaultBudgetOver.body.limit).toBe(400);
+  });
 });
