@@ -3,7 +3,17 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { tool } from 'ai';
 import { z } from 'zod';
 
-const MCP_URL = process.env.MCP_SERVER_URL ?? 'http://localhost:4000/mcp';
+function getMcpUrl(): string {
+  const raw = process.env.MCP_SERVER_URL?.trim().replace(/^["']|["']$/g, '');
+  if (raw) return raw;
+  if (process.env.NODE_ENV !== 'production') {
+    return 'http://localhost:4000/mcp';
+  }
+  console.error(
+    '[Twiggy Genie] MCP_SERVER_URL is missing! Set MCP_SERVER_URL in Vercel Environment Variables and redeploy.',
+  );
+  throw new Error('MCP_SERVER_URL is not configured');
+}
 
 const YES_PATTERNS = [
   /^\s*(yes|yep|yeah|yup|sure|ok|okay|confirm|confirmed|go ahead|place it|place order|do it|haan|haanji|ha|theek hai|kar do)\s*[!.]*\s*$/i,
@@ -83,7 +93,7 @@ function safeParse(result: any) {
 
 export async function createMcpToolSet(bearerToken: string, canPlaceOrder: boolean) {
   const client = new Client({ name: 'twiggy-genie-web', version: '1.0.0' });
-  const transport = new StreamableHTTPClientTransport(new URL(MCP_URL), {
+  const transport = new StreamableHTTPClientTransport(new URL(getMcpUrl()), {
     requestInit: {
       headers: { Authorization: `Bearer ${bearerToken}` },
     },

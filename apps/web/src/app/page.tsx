@@ -6,8 +6,9 @@ import { LandingScreen } from '@/components/landing/LandingScreen';
 import { ChatWorkspace } from '@/components/workspace/ChatWorkspace';
 import { UserProfile } from '@/components/auth/AuthPanel';
 import { useToast } from '@/components/ui/ToastProvider';
+import { getApiUrl } from '@/lib/api';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+const API_URL = getApiUrl();
 
 export default function HomePage() {
   const { showToast } = useToast();

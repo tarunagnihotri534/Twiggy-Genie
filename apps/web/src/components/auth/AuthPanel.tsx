@@ -43,6 +43,7 @@ export function AuthPanel({ apiUrl, onAuthenticated }: AuthPanelProps) {
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [isNetworkError, setIsNetworkError] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const switchTab = (next: AuthTab) => {
@@ -50,7 +51,41 @@ export function AuthPanel({ apiUrl, onAuthenticated }: AuthPanelProps) {
     setSignupStep(1);
     setFieldErrors({});
     setFormError(null);
+    setIsNetworkError(false);
   };
+
+  const formatRequestError = (err: unknown, fallback: string) => {
+    const msg = err instanceof Error ? err.message : '';
+    const isNet =
+      err instanceof TypeError ||
+      /failed to fetch|networkerror|load failed|network request failed/i.test(msg);
+    if (isNet) {
+      setIsNetworkError(true);
+      return "Can't reach the server. It may be waking up, please retry in a few seconds";
+    }
+    setIsNetworkError(false);
+    return msg || fallback;
+  };
+
+  const renderFormError = (onRetry: () => void) =>
+    formError ? (
+      <div
+        role="alert"
+        className="flex items-center justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-400"
+      >
+        <span>{formError}</span>
+        {isNetworkError && (
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={loading}
+            className="shrink-0 rounded-lg border border-red-400/50 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-500/20"
+          >
+            Retry
+          </button>
+        )}
+      </div>
+    ) : null;
 
   const validateStep1 = (): boolean => {
     const errs: Record<string, string> = {};
@@ -67,10 +102,15 @@ export function AuthPanel({ apiUrl, onAuthenticated }: AuthPanelProps) {
     return Object.keys(errs).length === 0;
   };
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitLogin = async () => {
     setFormError(null);
+    setIsNetworkError(false);
     if (!validateStep1()) return;
+    if (!apiUrl) {
+      setIsNetworkError(true);
+      setFormError('API URL is not configured. Check NEXT_PUBLIC_API_URL in Vercel.');
+      return;
+    }
 
     setLoading(true);
     try {
@@ -82,7 +122,6 @@ export function AuthPanel({ apiUrl, onAuthenticated }: AuthPanelProps) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'Invalid email or password');
 
-      // Preserve any previously saved client-side name for this email, or fallback to email prefix
       const savedName =
         localStorage.getItem(`twiggy_name_${email.trim().toLowerCase()}`) ||
         email.trim().split('@')[0];
@@ -92,22 +131,33 @@ export function AuthPanel({ apiUrl, onAuthenticated }: AuthPanelProps) {
         name: savedName,
       });
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Login failed');
+      setFormError(formatRequestError(err, 'Login failed'));
     } finally {
       setLoading(false);
     }
   };
 
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitLogin();
+  };
+
   const handleSignupNext = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setIsNetworkError(false);
     if (!validateStep1()) return;
     setSignupStep(2);
   };
 
-  const handleSignupSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitSignup = async () => {
     setFormError(null);
+    setIsNetworkError(false);
+    if (!apiUrl) {
+      setIsNetworkError(true);
+      setFormError('API URL is not configured. Check NEXT_PUBLIC_API_URL in Vercel.');
+      return;
+    }
     setLoading(true);
     try {
       const cleanEmail = email.trim();
@@ -134,15 +184,25 @@ export function AuthPanel({ apiUrl, onAuthenticated }: AuthPanelProps) {
         name: cleanName,
       });
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Signup failed');
+      setFormError(formatRequestError(err, 'Signup failed'));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleQuickSession = async (e: React.FormEvent) => {
+  const handleSignupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    await submitSignup();
+  };
+
+  const submitQuickSession = async () => {
     setFormError(null);
+    setIsNetworkError(false);
+    if (!apiUrl) {
+      setIsNetworkError(true);
+      setFormError('API URL is not configured. Check NEXT_PUBLIC_API_URL in Vercel.');
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(`${apiUrl}/api/eval/token`, {
@@ -166,10 +226,15 @@ export function AuthPanel({ apiUrl, onAuthenticated }: AuthPanelProps) {
         defaultBudget: profileDraft.defaultBudget,
       });
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Could not start session');
+      setFormError(formatRequestError(err, 'Could not start session'));
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleQuickSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitQuickSession();
   };
 
   return (
@@ -287,14 +352,7 @@ export function AuthPanel({ apiUrl, onAuthenticated }: AuthPanelProps) {
               )}
             </div>
 
-            {formError && (
-              <div
-                role="alert"
-                className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-400"
-              >
-                {formError}
-              </div>
-            )}
+            {renderFormError(submitLogin)}
 
             <button
               type="submit"
@@ -435,14 +493,7 @@ export function AuthPanel({ apiUrl, onAuthenticated }: AuthPanelProps) {
                 />
                 <GuardrailPreviewCard profile={profileDraft} />
 
-                {formError && (
-                  <div
-                    role="alert"
-                    className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-400"
-                  >
-                    {formError}
-                  </div>
-                )}
+                {renderFormError(submitSignup)}
 
                 <div className="flex gap-2">
                   <button
@@ -494,14 +545,7 @@ export function AuthPanel({ apiUrl, onAuthenticated }: AuthPanelProps) {
             />
             <GuardrailPreviewCard profile={profileDraft} />
 
-            {formError && (
-              <div
-                role="alert"
-                className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-400"
-              >
-                {formError}
-              </div>
-            )}
+            {renderFormError(submitQuickSession)}
 
             <button
               type="submit"

@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Sparkles, ShieldCheck, Terminal, Lock } from 'lucide-react';
 import { BlurText } from '@/components/ui/BlurText';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
@@ -13,6 +13,11 @@ interface LandingScreenProps {
 }
 
 export function LandingScreen({ apiUrl, onAuthenticated }: LandingScreenProps) {
+  useEffect(() => {
+    if (!apiUrl) return;
+    fetch(`${apiUrl}/health`, { method: 'GET' }).catch(() => {});
+  }, [apiUrl]);
+
   return (
     <div className="bg-clean-canvas min-h-screen">
       {/* Top Bar */}
