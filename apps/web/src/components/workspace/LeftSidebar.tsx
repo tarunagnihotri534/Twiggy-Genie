@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import Image from 'next/image';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 import {
   Plus,
   LogOut,
@@ -42,15 +42,7 @@ export function LeftSidebar({
       <div className="space-y-5 overflow-y-auto pr-0.5">
         {/* Brand + New Chat */}
         <div className="flex items-center justify-between">
-          <div className="inline-flex items-center rounded-xl bg-white px-2 py-1 shadow-sm">
-            <Image
-              src="/logo.png"
-              alt="Twiggy Genie"
-              width={108}
-              height={36}
-              className="h-6 w-auto object-contain"
-            />
-          </div>
+          <BrandLogo className="h-10 w-auto" />
           <ThemeToggle className="h-8 w-8" />
         </div>
 

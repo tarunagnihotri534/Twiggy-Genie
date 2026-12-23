@@ -2,7 +2,7 @@
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import Image from 'next/image';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -603,15 +603,7 @@ export function ChatWorkspace({
           <Menu className="h-4 w-4" />
         </button>
 
-        <div className="inline-flex items-center rounded-xl bg-white px-2 py-0.5 shadow-sm">
-          <Image
-            src="/logo.png"
-            alt="Twiggy Genie"
-            width={108}
-            height={36}
-            className="h-6 w-auto object-contain"
-          />
-        </div>
+        <BrandLogo className="h-9 w-auto" />
 
         <button
           type="button"
@@ -690,14 +682,8 @@ export function ChatWorkspace({
         >
           {messages.length === 0 ? (
             <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center text-center">
-              <div className="mb-4 inline-flex items-center rounded-2xl bg-white px-4 py-2 shadow-sm">
-                <Image
-                  src="/logo.png"
-                  alt="Twiggy Genie"
-                  width={156}
-                  height={52}
-                  className="h-11 w-auto object-contain"
-                />
+              <div className="mb-4">
+                <BrandLogo priority className="h-20 w-auto sm:h-24" />
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-[var(--fg)] sm:text-3xl">
                 <BlurText text="What are you craving today?" />

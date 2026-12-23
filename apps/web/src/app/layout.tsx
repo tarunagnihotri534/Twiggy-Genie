@@ -19,6 +19,14 @@ export const metadata: Metadata = {
   title: 'Twiggy Genie — Order Food by Just Asking',
   description:
     'AI food ordering powered by MCP with server-enforced allergen checks, diet guardrails, and order confirmation.',
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/icon.png', type: 'image/png', sizes: '512x512' },
+    ],
+    apple: [{ url: '/apple-icon.png', type: 'image/png', sizes: '180x180' }],
+    shortcut: ['/favicon.ico'],
+  },
 };
 
 export default function RootLayout({
