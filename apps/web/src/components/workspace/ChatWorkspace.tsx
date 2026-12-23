@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -24,7 +25,6 @@ import { MarkdownText } from '@/components/ui/MarkdownText';
 import { CartPanel, CartData, CartItemData, OrderData } from '@/components/CartPanel';
 import { UserProfile } from '@/components/auth/AuthPanel';
 import { LeftSidebar } from './LeftSidebar';
-import { EditProfileModal } from './EditProfileModal';
 import { ToolTraceGroup, ToolTraceStep } from './ToolTraceGroup';
 import {
   DishSuggestionGrid,
@@ -32,6 +32,15 @@ import {
   OrderPlacedCard,
 } from './RichChatCards';
 import { useToast } from '@/components/ui/ToastProvider';
+
+const EditProfileModal = dynamic(
+  () => import('./EditProfileModal').then((m) => m.EditProfileModal),
+  { ssr: false },
+);
+
+const MessageMarkdown = memo(function MessageMarkdown({ content }: { content: string }) {
+  return <MarkdownText content={content} />;
+});
 
 const STARTER_CHIPS = [
   'Spicy under ₹300',
@@ -88,26 +97,39 @@ export function ChatWorkspace({
     setSessionBudget(profile.defaultBudget ?? null);
   }, [profile.defaultBudget]);
 
-  // Check server /health to show "Waking the kitchen, one moment" banner on cold start
+  // Check server /health to show "Waking the kitchen, one moment" banner on cold start with auto-retry
   useEffect(() => {
     let active = true;
-    const timer = setTimeout(() => {
-      if (active) setWakingServer(true);
-    }, 1200);
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    fetch(`${apiUrl}/health`)
-      .then((r) => {
-        clearTimeout(timer);
-        if (active) setWakingServer(!r.ok);
-      })
-      .catch(() => {
-        clearTimeout(timer);
+    const ping = () => {
+      const slowTimer = setTimeout(() => {
         if (active) setWakingServer(true);
-      });
+      }, 1000);
 
+      fetch(`${apiUrl}/health`)
+        .then((r) => {
+          clearTimeout(slowTimer);
+          if (!active) return;
+          if (r.ok) {
+            setWakingServer(false);
+          } else {
+            setWakingServer(true);
+            retryTimer = setTimeout(ping, 3000);
+          }
+        })
+        .catch(() => {
+          clearTimeout(slowTimer);
+          if (!active) return;
+          setWakingServer(true);
+          retryTimer = setTimeout(ping, 3000);
+        });
+    };
+
+    ping();
     return () => {
       active = false;
-      clearTimeout(timer);
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [apiUrl]);
 
@@ -254,20 +276,44 @@ export function ChatWorkspace({
   };
 
   const handleAddDishDirect = async (dishId: string, dishName: string) => {
-    const res = await fetch(`${apiUrl}/api/cart/items`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ dish_id: dishId, quantity: 1 }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setCart(data.cart);
-      showToast(`Added ${dishName} to cart`, 'success');
-    } else {
-      showToast(data.error ?? 'Could not add dish', 'error');
+    const prevCart = cart;
+    // Optimistic update if dish already exists in cart
+    if (cart) {
+      const existing = cart.items.find((i) => i.dish_id === dishId);
+      if (existing) {
+        const updatedItems = cart.items.map((i) =>
+          i.dish_id === dishId
+            ? { ...i, quantity: i.quantity + 1, lineTotal: i.price * (i.quantity + 1) }
+            : i,
+        );
+        setCart({
+          ...cart,
+          items: updatedItems,
+          totalAmount: updatedItems.reduce((s, i) => s + i.lineTotal, 0),
+        });
+      }
+    }
+
+    try {
+      const res = await fetch(`${apiUrl}/api/cart/items`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ dish_id: dishId, quantity: 1 }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setCart(data.cart);
+        showToast(`Added ${dishName} to cart`, 'success');
+      } else {
+        setCart(prevCart);
+        showToast(data.error ?? 'Could not add dish', 'error');
+      }
+    } catch {
+      setCart(prevCart);
+      showToast('Network error adding dish', 'error');
     }
   };
 
@@ -276,35 +322,77 @@ export function ChatWorkspace({
     quantity: number,
     item?: CartItemData,
   ) => {
-    const res = await fetch(`${apiUrl}/api/cart/items/${dishId}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ quantity: Math.max(0, quantity) }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setCart(data.cart);
-      if (quantity <= 0 && item) {
-        showToast(`Removed ${item.name}`, 'info', {
-          label: 'Undo',
-          onClick: () => handleAddDishDirect(dishId, item.name),
-        });
+    const prevCart = cart;
+    const targetQty = Math.max(0, quantity);
+
+    // Instant optimistic update (<10ms)
+    if (cart) {
+      const nextItems =
+        targetQty === 0
+          ? cart.items.filter((i) => i.dish_id !== dishId)
+          : cart.items.map((i) =>
+              i.dish_id === dishId
+                ? { ...i, quantity: targetQty, lineTotal: i.price * targetQty }
+                : i,
+            );
+      setCart({
+        ...cart,
+        restaurant: nextItems.length === 0 ? null : cart.restaurant,
+        restaurant_id: nextItems.length === 0 ? null : cart.restaurant_id,
+        items: nextItems,
+        totalAmount: nextItems.reduce((s, i) => s + i.lineTotal, 0),
+      });
+    }
+
+    try {
+      const res = await fetch(`${apiUrl}/api/cart/items/${dishId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ quantity: targetQty }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setCart(data.cart);
+        if (targetQty <= 0 && item) {
+          showToast(`Removed ${item.name}`, 'info', {
+            label: 'Undo',
+            onClick: () => handleAddDishDirect(dishId, item.name),
+          });
+        }
+      } else {
+        setCart(prevCart);
+        showToast('Could not update cart quantity', 'error');
       }
+    } catch {
+      setCart(prevCart);
+      showToast('Network error updating cart', 'error');
     }
   };
 
   const handleClearCart = async () => {
-    const res = await fetch(`${apiUrl}/api/cart`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setCart(data.cart);
-      showToast('Cart cleared', 'info');
+    const prevCart = cart;
+    if (cart) {
+      setCart({ ...cart, restaurant: null, restaurant_id: null, items: [], totalAmount: 0, estimatedEtaMinutes: 0 });
+    }
+    try {
+      const res = await fetch(`${apiUrl}/api/cart`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setCart(data.cart);
+        showToast('Cart cleared', 'info');
+      } else {
+        setCart(prevCart);
+        showToast('Could not clear cart', 'error');
+      }
+    } catch {
+      setCart(prevCart);
+      showToast('Network error clearing cart', 'error');
     }
   };
 
@@ -686,7 +774,7 @@ export function ChatWorkspace({
                           {isUser ? (
                             <span className="whitespace-pre-wrap">{combinedText}</span>
                           ) : (
-                            <MarkdownText content={combinedText} />
+                            <MessageMarkdown content={combinedText} />
                           )}
                         </div>
                       )}

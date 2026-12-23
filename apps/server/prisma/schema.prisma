@@ -42,6 +42,9 @@ model Restaurant {
   dishes      Dish[]
   carts       Cart[]
   orders      Order[]
+
+  @@index([city, cuisine])
+  @@index([is_open])
 }
 
 model Dish {
@@ -59,6 +62,9 @@ model Dish {
   restaurant    Restaurant  @relation(fields: [restaurant_id], references: [id])
   cartItems     CartItem[]
   orderItems    OrderItem[]
+
+  @@index([restaurant_id, price])
+  @@index([veg_type])
 }
 
 model Cart {
@@ -96,6 +102,8 @@ model OrderConfirmation {
   createdAt            DateTime @default(now())
 
   user                 User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, used])
 }
 
 model Order {
@@ -110,6 +118,8 @@ model Order {
   user          User        @relation(fields: [userId], references: [id])
   restaurant    Restaurant  @relation(fields: [restaurant_id], references: [id])
   items         OrderItem[]
+
+  @@index([userId, placedAt])
 }
 
 model OrderItem {

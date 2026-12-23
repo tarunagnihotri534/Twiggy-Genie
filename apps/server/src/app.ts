@@ -1,7 +1,8 @@
 import express from 'express';
 import cors, { CorsOptions } from 'cors';
+import compression from 'compression';
 import { authRouter } from './routes/auth';
-import { healthRouter } from './routes/health';
+import { healthRouter, readyRouter } from './routes/health';
 import { commerceRouter } from './routes/commerce';
 import { mcpRouter } from './mcp/server';
 
@@ -56,11 +57,13 @@ export function createApp() {
     optionsSuccessStatus: 204,
   };
 
+  app.use(compression());
   app.use(cors(corsOptions));
   app.options('*', cors(corsOptions));
   app.use(express.json());
 
   app.use('/health', healthRouter);
+  app.use('/ready', readyRouter);
   app.use('/api', authRouter);
   app.use('/api', commerceRouter);
   app.use(mcpRouter);

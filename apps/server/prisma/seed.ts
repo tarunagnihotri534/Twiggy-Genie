@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { PrismaClient } from '@prisma/client';
 import { RestaurantSchema, DishSchema } from '@twiggy/shared';
+import { invalidateCatalogueCache } from '../src/services/catalogue';
 
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
@@ -36,6 +37,7 @@ async function main() {
     });
   }
 
+  invalidateCatalogueCache();
   console.log('Seed complete.');
 }
 

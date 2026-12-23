@@ -1,12 +1,17 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { AppBootSkeleton } from '@/components/ui/Skeletons';
 import { LandingScreen } from '@/components/landing/LandingScreen';
-import { ChatWorkspace } from '@/components/workspace/ChatWorkspace';
 import { UserProfile } from '@/components/auth/AuthPanel';
 import { useToast } from '@/components/ui/ToastProvider';
 import { getApiUrl } from '@/lib/api';
+
+const ChatWorkspace = dynamic(
+  () => import('@/components/workspace/ChatWorkspace').then((m) => m.ChatWorkspace),
+  { loading: () => <AppBootSkeleton />, ssr: false },
+);
 
 const API_URL = getApiUrl();
 

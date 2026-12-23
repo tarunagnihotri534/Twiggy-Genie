@@ -208,8 +208,23 @@ export async function createMcpToolSet(
 
   await client.connect(transport);
 
+  const turnCache = new Map<string, any>();
+
   const callMcp = async (name: string, args: Record<string, unknown>) => {
+    const cacheable = name === 'search_restaurants' || name === 'get_menu' || name === 'view_cart';
+    const cacheKey = cacheable ? `${name}:${JSON.stringify(args)}` : '';
+    if (cacheable && turnCache.has(cacheKey)) {
+      return turnCache.get(cacheKey);
+    }
+    if (name === 'add_to_cart' || name === 'place_order') {
+      turnCache.clear();
+    }
+
+    const t0 = Date.now();
     const res: any = await client.callTool({ name, arguments: args });
+    const latencyMs = Date.now() - t0;
+    console.log(JSON.stringify({ event: 'web_mcp_call', tool: name, latencyMs, isError: Boolean(res.isError) }));
+
     if (res.isError) {
       const errText = res.content?.[0]?.text ?? 'Tool error';
       const parsed = safeParse(errText);
@@ -220,13 +235,16 @@ export async function createMcpToolSet(
         ...(parsed && typeof parsed === 'object' ? parsed : {}),
       };
     }
-    return res.structuredContent ?? safeParse(res);
+    const out = res.structuredContent ?? safeParse(res);
+    if (cacheable) {
+      turnCache.set(cacheKey, out);
+    }
+    return out;
   };
 
   const tools = {
     search_restaurants: tool({
-      description:
-        'Search restaurants by city, cuisine, veg availability, maxPrice, minRating, maxEtaMinutes, or query.',
+      description: 'Search restaurants (top 5).',
       inputSchema: z.object({
         city: z.string().optional(),
         cuisine: z.string().optional(),
@@ -242,15 +260,27 @@ export async function createMcpToolSet(
           chatBudget && args.maxPrice
             ? Math.min(chatBudget, args.maxPrice)
             : (args.maxPrice ?? chatBudget);
-        return callMcp('search_restaurants', {
+        const raw = await callMcp('search_restaurants', {
           ...args,
           ...(effectiveMaxPrice ? { maxPrice: effectiveMaxPrice } : {}),
         });
+        if (raw?.isError || !Array.isArray(raw?.restaurants)) return raw;
+        return {
+          restaurants: raw.restaurants.slice(0, 5).map((r: any) => ({
+            id: r.id,
+            name: r.name,
+            cuisine: r.cuisine,
+            rating: r.rating,
+            is_open: r.is_open,
+            eta: r.estimated_eta_minutes,
+            safe_dishes_count: r.safe_dishes_count,
+          })),
+        };
       },
     }),
 
     get_menu: tool({
-      description: 'Get dishes for a restaurant_id (e.g. R001) with optional filters.',
+      description: 'Get menu dishes (top 10) for restaurant_id.',
       inputSchema: z.object({
         restaurant_id: z.string().min(1),
         veg_type: z.enum(['veg', 'egg', 'nonveg']).optional(),
@@ -263,10 +293,20 @@ export async function createMcpToolSet(
           chatBudget && args.maxPrice
             ? Math.min(chatBudget, args.maxPrice)
             : (args.maxPrice ?? chatBudget);
-        return callMcp('get_menu', {
+        const raw = await callMcp('get_menu', {
           ...args,
           ...(effectiveMaxPrice ? { maxPrice: effectiveMaxPrice } : {}),
         });
+        if (raw?.isError || !Array.isArray(raw?.dishes)) return raw;
+        const safe = raw.dishes.filter((d: any) => !d.blocked_reason);
+        const blocked = raw.dishes.filter((d: any) => Boolean(d.blocked_reason));
+        const compactDishes = [...safe.slice(0, 8), ...blocked.slice(0, 2)].slice(0, 10);
+        return {
+          restaurant: raw.restaurant
+            ? { id: raw.restaurant.id, name: raw.restaurant.name, is_open: raw.restaurant.is_open }
+            : undefined,
+          dishes: compactDishes,
+        };
       },
     }),
 
@@ -346,6 +386,7 @@ export async function createMcpToolSet(
 
   return {
     tools,
+    callMcpDirect: callMcp,
     close: async () => {
       await transport.close().catch(() => {});
     },

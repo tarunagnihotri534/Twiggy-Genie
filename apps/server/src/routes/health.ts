@@ -3,6 +3,7 @@ import { execSync } from 'child_process';
 import { prisma } from '../lib/prisma';
 
 export const healthRouter = Router();
+export const readyRouter = Router();
 
 let cachedCommit: string | null = null;
 function getCommitHash(): string {
@@ -19,14 +20,29 @@ function getCommitHash(): string {
   }
 }
 
-healthRouter.get('/', async (_req, res) => {
-  const version = '1.1.0';
+/**
+ * Fast liveness probe (no database call).
+ */
+healthRouter.get('/', (_req, res) => {
+  res.json({
+    status: 'ok',
+    version: '1.2.0',
+    commit: getCommitHash(),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+/**
+ * Readiness probe (verifies database connectivity with a 3s timeout).
+ */
+readyRouter.get('/', async (_req, res) => {
+  const version = '1.2.0';
   const commit = getCommitHash();
   try {
     await Promise.race([
       prisma.$queryRaw`SELECT 1`,
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('DB health timeout')), 3000),
+        setTimeout(() => reject(new Error('DB ready timeout')), 3000),
       ),
     ]);
     res.json({

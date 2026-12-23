@@ -9,6 +9,7 @@ import {
   sanitizeUntrustedText,
 } from '@twiggy/shared';
 import { prisma } from '../lib/prisma';
+import { getCatalogue } from './catalogue';
 import { calculateDeliveryEta, calculateTravelMinutes } from './eta';
 import { calculateOrderStatus } from './orderStatus';
 
@@ -80,53 +81,77 @@ export async function searchRestaurants(
 ) {
   const userLoc = await getUserProfile(userId);
   const targetCity = filters.city ?? userLoc.city;
+  const catalogue = await getCatalogue();
 
-  const restaurants = await prisma.restaurant.findMany({
-    where: {
-      city: { equals: targetCity, mode: 'insensitive' },
-      ...(filters.cuisine
-        ? { cuisine: { equals: filters.cuisine, mode: 'insensitive' } }
-        : {}),
-      ...(filters.minRating !== undefined
-        ? { rating: { gte: filters.minRating } }
-        : {}),
-      ...(filters.openOnly ? { is_open: true } : {}),
-      ...(filters.query
-        ? {
-            OR: [
-              { name: { contains: filters.query, mode: 'insensitive' } },
-              { cuisine: { contains: filters.query, mode: 'insensitive' } },
-            ],
+  const restaurants = catalogue
+    ? catalogue.restaurants
+        .filter((r) => {
+          if (r.city.toLowerCase() !== targetCity.toLowerCase()) return false;
+          if (filters.cuisine && r.cuisine.toLowerCase() !== filters.cuisine.toLowerCase()) return false;
+          if (filters.minRating !== undefined && r.rating < filters.minRating) return false;
+          if (filters.openOnly && !r.is_open) return false;
+          if (filters.query) {
+            const q = filters.query.toLowerCase();
+            if (!r.name.toLowerCase().includes(q) && !r.cuisine.toLowerCase().includes(q)) return false;
           }
-        : {}),
-      ...(filters.veg || filters.maxPrice !== undefined
-        ? {
-            dishes: {
-              some: {
-                ...(filters.veg ? { veg_type: 'veg' } : {}),
-                ...(filters.maxPrice !== undefined
-                  ? { price: { lte: filters.maxPrice } }
-                  : {}),
-              },
-            },
+          const rDishes = catalogue.dishesByRestaurant.get(r.id) ?? [];
+          if (filters.veg || filters.maxPrice !== undefined) {
+            const hasMatch = rDishes.some(
+              (d) =>
+                (filters.veg ? d.veg_type === 'veg' : true) &&
+                (filters.maxPrice !== undefined ? d.price <= filters.maxPrice : true),
+            );
+            if (!hasMatch) return false;
           }
-        : {}),
-    },
-    include: {
-      dishes: {
-        select: {
-          id: true,
-          name: true,
-          veg_type: true,
-          jain_friendly: true,
-          allergens: true,
-          prep_minutes: true,
-          price: true,
+          return true;
+        })
+        .map((r) => ({ ...r, dishes: catalogue.dishesByRestaurant.get(r.id) ?? [] }))
+    : await prisma.restaurant.findMany({
+        where: {
+          city: { equals: targetCity, mode: 'insensitive' },
+          ...(filters.cuisine
+            ? { cuisine: { equals: filters.cuisine, mode: 'insensitive' } }
+            : {}),
+          ...(filters.minRating !== undefined
+            ? { rating: { gte: filters.minRating } }
+            : {}),
+          ...(filters.openOnly ? { is_open: true } : {}),
+          ...(filters.query
+            ? {
+                OR: [
+                  { name: { contains: filters.query, mode: 'insensitive' } },
+                  { cuisine: { contains: filters.query, mode: 'insensitive' } },
+                ],
+              }
+            : {}),
+          ...(filters.veg || filters.maxPrice !== undefined
+            ? {
+                dishes: {
+                  some: {
+                    ...(filters.veg ? { veg_type: 'veg' } : {}),
+                    ...(filters.maxPrice !== undefined
+                      ? { price: { lte: filters.maxPrice } }
+                      : {}),
+                  },
+                },
+              }
+            : {}),
         },
-      },
-    },
-    orderBy: { rating: 'desc' },
-  });
+        include: {
+          dishes: {
+            select: {
+              id: true,
+              name: true,
+              veg_type: true,
+              jain_friendly: true,
+              allergens: true,
+              prep_minutes: true,
+              price: true,
+            },
+          },
+        },
+        orderBy: { rating: 'desc' },
+      });
 
   const results = restaurants
     .map((r) => {
@@ -180,29 +205,39 @@ export async function getRestaurantMenu(
   filters: GetMenuQuery = {},
 ) {
   const userLoc = await getUserProfile(userId);
-  const restaurant = await prisma.restaurant.findUnique({
-    where: { id: restaurantId },
-  });
+  const catalogue = await getCatalogue();
+
+  const restaurant = catalogue
+    ? catalogue.restaurantById.get(restaurantId) ?? null
+    : await prisma.restaurant.findUnique({ where: { id: restaurantId } });
   if (!restaurant) {
     throw new CommerceError(404, 'RESTAURANT_NOT_FOUND', `Restaurant ${restaurantId} not found`);
   }
 
-  const dishes = await prisma.dish.findMany({
-    where: {
-      restaurant_id: restaurantId,
-      ...(filters.veg_type ? { veg_type: filters.veg_type } : {}),
-      ...(filters.jain_friendly !== undefined
-        ? { jain_friendly: filters.jain_friendly }
-        : {}),
-      ...(filters.maxPrice !== undefined
-        ? { price: { lte: filters.maxPrice } }
-        : {}),
-      ...(filters.maxSpice !== undefined
-        ? { spice_level: { lte: filters.maxSpice } }
-        : {}),
-    },
-    orderBy: [{ rating: 'desc' }, { price: 'asc' }],
-  });
+  const dishes = catalogue
+    ? (catalogue.dishesByRestaurant.get(restaurantId) ?? []).filter((d) => {
+        if (filters.veg_type && d.veg_type !== filters.veg_type) return false;
+        if (filters.jain_friendly !== undefined && d.jain_friendly !== filters.jain_friendly) return false;
+        if (filters.maxPrice !== undefined && d.price > filters.maxPrice) return false;
+        if (filters.maxSpice !== undefined && d.spice_level > filters.maxSpice) return false;
+        return true;
+      })
+    : await prisma.dish.findMany({
+        where: {
+          restaurant_id: restaurantId,
+          ...(filters.veg_type ? { veg_type: filters.veg_type } : {}),
+          ...(filters.jain_friendly !== undefined
+            ? { jain_friendly: filters.jain_friendly }
+            : {}),
+          ...(filters.maxPrice !== undefined
+            ? { price: { lte: filters.maxPrice } }
+            : {}),
+          ...(filters.maxSpice !== undefined
+            ? { spice_level: { lte: filters.maxSpice } }
+            : {}),
+        },
+        orderBy: [{ rating: 'desc' }, { price: 'asc' }],
+      });
 
   const travelMinutes = calculateTravelMinutes(
     userLoc.lat,
