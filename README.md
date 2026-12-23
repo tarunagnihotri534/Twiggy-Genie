@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="apps/web/public/logo.png" alt="Twiggy Genie" width="260" />
+</p>
+
 # Twiggy Genie
 
 Food ordering concierge that works from any MCP client over Streamable HTTP and from a Next.js web chat, backed by server-enforced diet, allergen, budget, and order-confirmation guardrails.

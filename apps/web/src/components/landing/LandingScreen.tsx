@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { Sparkles, ShieldCheck, Terminal, Lock } from 'lucide-react';
+import Image from 'next/image';
+import { ShieldCheck, Terminal, Lock } from 'lucide-react';
 import { BlurText } from '@/components/ui/BlurText';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { AuthPanel, UserProfile } from '@/components/auth/AuthPanel';
@@ -22,13 +23,15 @@ export function LandingScreen({ apiUrl, onAuthenticated }: LandingScreenProps) {
     <div className="bg-clean-canvas min-h-screen">
       {/* Top Bar */}
       <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-fg)]">
-            <Sparkles className="h-4 w-4" />
-          </div>
-          <span className="text-sm font-bold tracking-tight text-[var(--fg)]">
-            TWIGGY GENIE
-          </span>
+        <div className="inline-flex items-center rounded-xl bg-white px-2.5 py-1 shadow-sm">
+          <Image
+            src="/logo.png"
+            alt="Twiggy Genie"
+            width={132}
+            height={44}
+            priority
+            className="h-8 w-auto object-contain"
+          />
         </div>
         <ThemeToggle />
       </header>

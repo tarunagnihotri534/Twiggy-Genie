@@ -1,8 +1,8 @@
 'use client';
 
 import React from 'react';
+import Image from 'next/image';
 import {
-  Sparkles,
   Plus,
   LogOut,
   Pencil,
@@ -42,13 +42,14 @@ export function LeftSidebar({
       <div className="space-y-5 overflow-y-auto pr-0.5">
         {/* Brand + New Chat */}
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)]">
-              <Sparkles className="h-3.5 w-3.5" />
-            </div>
-            <span className="text-xs font-bold tracking-tight text-[var(--fg)]">
-              TWIGGY GENIE
-            </span>
+          <div className="inline-flex items-center rounded-xl bg-white px-2 py-1 shadow-sm">
+            <Image
+              src="/logo.png"
+              alt="Twiggy Genie"
+              width={108}
+              height={36}
+              className="h-6 w-auto object-contain"
+            />
           </div>
           <ThemeToggle className="h-8 w-8" />
         </div>

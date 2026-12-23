@@ -2,6 +2,7 @@
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
+import Image from 'next/image';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -602,13 +603,14 @@ export function ChatWorkspace({
           <Menu className="h-4 w-4" />
         </button>
 
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)]">
-            <Sparkles className="h-3.5 w-3.5" />
-          </div>
-          <span className="text-xs font-bold tracking-tight text-[var(--fg)]">
-            TWIGGY GENIE
-          </span>
+        <div className="inline-flex items-center rounded-xl bg-white px-2 py-0.5 shadow-sm">
+          <Image
+            src="/logo.png"
+            alt="Twiggy Genie"
+            width={108}
+            height={36}
+            className="h-6 w-auto object-contain"
+          />
         </div>
 
         <button
@@ -688,8 +690,14 @@ export function ChatWorkspace({
         >
           {messages.length === 0 ? (
             <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center text-center">
-              <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
-                <Sparkles className="h-5 w-5 text-[var(--fg)]" />
+              <div className="mb-4 inline-flex items-center rounded-2xl bg-white px-4 py-2 shadow-sm">
+                <Image
+                  src="/logo.png"
+                  alt="Twiggy Genie"
+                  width={156}
+                  height={52}
+                  className="h-11 w-auto object-contain"
+                />
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-[var(--fg)] sm:text-3xl">
                 <BlurText text="What are you craving today?" />
