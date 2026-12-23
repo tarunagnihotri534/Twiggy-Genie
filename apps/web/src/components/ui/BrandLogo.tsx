@@ -2,6 +2,7 @@
 
 import React from 'react';
 import Image from 'next/image';
+import { useTheme } from '@/components/ui/ThemeToggle';
 
 interface BrandLogoProps {
   className?: string;
@@ -9,23 +10,18 @@ interface BrandLogoProps {
 }
 
 export function BrandLogo({ className = 'h-10 w-auto', priority = false }: BrandLogoProps) {
+  const { theme } = useTheme();
+  const src = theme === 'light' ? '/logo.png' : '/logo-dark.png';
+
   return (
     <span className="inline-flex items-center select-none">
       <Image
-        src="/logo.png"
+        src={src}
         alt="Twiggy Genie"
         width={240}
-        height={156}
+        height={130}
         priority={priority}
-        className={`block object-contain dark:hidden ${className}`}
-      />
-      <Image
-        src="/logo-dark.png"
-        alt="Twiggy Genie"
-        width={240}
-        height={156}
-        priority={priority}
-        className={`hidden object-contain dark:block ${className}`}
+        className={`object-contain ${className}`}
       />
     </span>
   );
