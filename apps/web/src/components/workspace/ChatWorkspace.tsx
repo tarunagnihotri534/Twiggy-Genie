@@ -20,6 +20,11 @@ import {
   X,
   SlidersHorizontal,
   RefreshCw,
+  CloudRain,
+  Sun,
+  Cloud,
+  Clock,
+  Plus,
 } from 'lucide-react';
 import { BlurText } from '@/components/ui/BlurText';
 import { MarkdownText } from '@/components/ui/MarkdownText';
@@ -90,6 +95,31 @@ export function ChatWorkspace({
   );
   const [wakingServer, setWakingServer] = useState(false);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
+  const [suggestionsData, setSuggestionsData] = useState<{
+    context: {
+      city: string;
+      timeSlot: string;
+      timeLabel: string;
+      weather: {
+        temperatureC: number;
+        condition: string;
+        label: string;
+      } | null;
+      weatherFallback: boolean;
+      summaryChip: string;
+    };
+    suggestions: Array<{
+      dish_id: string;
+      name: string;
+      restaurant_id: string;
+      restaurant_name: string;
+      veg_type: string;
+      price: number;
+      estimated_eta_minutes: number;
+      reason: string;
+    }>;
+  } | null>(null);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
@@ -134,6 +164,27 @@ export function ChatWorkspace({
       if (retryTimer) clearTimeout(retryTimer);
     };
   }, [apiUrl]);
+
+  useEffect(() => {
+    let active = true;
+    setSuggestionsLoading(true);
+    fetch(`${apiUrl}/api/suggestions`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data?.context && Array.isArray(data?.suggestions)) {
+          setSuggestionsData(data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setSuggestionsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [apiUrl, token, profile.city, profile.diet, profile.allergens, profile.defaultBudget]);
 
   const refreshCommerceState = useCallback(async () => {
     try {
@@ -710,6 +761,70 @@ export function ChatWorkspace({
                   </motion.button>
                 ))}
               </div>
+
+              {/* Weather & Time-of-day Suggestion Cards */}
+              {suggestionsData && suggestionsData.suggestions.length > 0 ? (
+                <div className="mt-7 w-full max-w-2xl text-left">
+                  <div className="mb-2.5 flex items-center justify-between px-1">
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--fg-muted)]">
+                      Picked for right now
+                    </span>
+                    <span className="text-[11px] text-[var(--fg-subtle)]">
+                      {suggestionsData.context.summaryChip}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    {suggestionsData.suggestions.slice(0, 3).map((s) => (
+                      <div
+                        key={s.dish_id}
+                        className="flex flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 transition hover:border-[var(--border-strong)]"
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-semibold text-[var(--fg)] line-clamp-1">
+                              {s.name}
+                            </span>
+                            <span
+                              className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                                s.veg_type === 'veg' ? 'bg-emerald-500' : 'bg-amber-500'
+                              }`}
+                              title={s.veg_type}
+                            />
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-[var(--fg-muted)] line-clamp-1">
+                            {s.restaurant_name} · {s.estimated_eta_minutes}m
+                          </p>
+                          <p className="mt-2 text-[11px] leading-snug text-[var(--fg-subtle)]">
+                            {s.reason}
+                          </p>
+                        </div>
+                        <div className="mt-3 flex items-center justify-between border-t border-[var(--border)] pt-2.5">
+                          <span className="text-xs font-semibold text-[var(--fg)]">
+                            ₹{s.price}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleAddDishDirect(s.dish_id, s.name)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-fg)] transition hover:opacity-90"
+                          >
+                            <Plus className="h-3 w-3" />
+                            Add
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : suggestionsLoading ? (
+                <div className="mt-7 grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  {[0, 1, 2].map((i) => (
+                    <div
+                      key={i}
+                      className="h-28 animate-pulse rounded-2xl border border-[var(--border)] bg-[var(--surface)]"
+                    />
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="mx-auto max-w-3xl space-y-4">
@@ -934,8 +1049,28 @@ export function ChatWorkspace({
         {/* Quick Filters + Input Bar */}
         <div className="border-t border-[var(--border)] bg-[var(--surface)] px-3 pb-3 pt-2 sm:px-4">
           <div className="mx-auto max-w-3xl space-y-2">
-            {/* Quick Filter Chips */}
+            {/* Live Weather & Time Context Chip + Quick Filter Chips */}
             <div className="flex flex-wrap items-center gap-1.5">
+              {suggestionsData?.context?.summaryChip && (
+                <button
+                  type="button"
+                  onClick={() => sendWithFilters('Suggest something for right now')}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--fg)] transition hover:border-[var(--accent)]"
+                  title="Ask Genie for weather & time-of-day suggestions"
+                >
+                  {suggestionsData.context.weather?.condition === 'rainy' ? (
+                    <CloudRain className="h-3 w-3 text-sky-400" />
+                  ) : suggestionsData.context.weather?.condition === 'hot' ||
+                    suggestionsData.context.weather?.condition === 'clear' ? (
+                    <Sun className="h-3 w-3 text-amber-400" />
+                  ) : suggestionsData.context.weather ? (
+                    <Cloud className="h-3 w-3 text-zinc-400" />
+                  ) : (
+                    <Clock className="h-3 w-3 text-[var(--fg-muted)]" />
+                  )}
+                  <span>{suggestionsData.context.summaryChip}</span>
+                </button>
+              )}
               {QUICK_FILTER_CHIPS.map((chip) => {
                 const active = selectedFilters.includes(chip.id);
                 return (

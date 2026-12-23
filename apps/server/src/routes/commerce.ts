@@ -20,6 +20,7 @@ import {
   trackOrder,
   cancelOrder,
 } from '../services/commerce';
+import { getSuggestions } from '../services/suggestions';
 
 export const commerceRouter = Router();
 
@@ -37,6 +38,22 @@ function handleError(res: Response, err: unknown) {
   console.error('Commerce route error:', err);
   res.status(500).json({ error: 'Internal server error' });
 }
+
+commerceRouter.get('/suggestions', async (req: AuthenticatedRequest, res) => {
+  try {
+    const city = typeof req.query.city === 'string' ? req.query.city : undefined;
+    const maxBudgetRaw =
+      typeof req.query.max_budget === 'string' ? Number(req.query.max_budget) : undefined;
+    const maxBudget =
+      maxBudgetRaw !== undefined && Number.isFinite(maxBudgetRaw) && maxBudgetRaw > 0
+        ? maxBudgetRaw
+        : undefined;
+    const result = await getSuggestions(req.userId!, { city, maxBudget });
+    res.json(result);
+  } catch (err) {
+    handleError(res, err);
+  }
+});
 
 commerceRouter.get('/restaurants', async (req: AuthenticatedRequest, res) => {
   const parsed = SearchRestaurantsQuerySchema.safeParse(req.query);

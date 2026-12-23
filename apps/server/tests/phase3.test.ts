@@ -251,6 +251,7 @@ describe('Phase 3: MCP Server (/mcp) with Streamable HTTP & Confirmation Contrac
       'add_to_cart',
       'cancel_order',
       'get_menu',
+      'get_suggestions',
       'place_order',
       'preview_order',
       'search_restaurants',

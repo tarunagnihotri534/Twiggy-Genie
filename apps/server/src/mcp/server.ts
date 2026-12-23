@@ -14,6 +14,7 @@ import {
   trackOrder,
   cancelOrder,
 } from '../services/commerce';
+import { getSuggestions } from '../services/suggestions';
 
 const RestaurantSummaryOutput = z.object({
   id: z.string(),
@@ -94,6 +95,40 @@ const OrderOutput = z.object({
       quantity: z.number(),
     }),
   ),
+});
+
+const SuggestionItemOutput = z.object({
+  dish_id: z.string(),
+  name: z.string(),
+  restaurant_id: z.string(),
+  restaurant_name: z.string(),
+  description_untrusted: z.string(),
+  cuisine: z.string(),
+  veg_type: z.string(),
+  jain_friendly: z.boolean(),
+  spice_level: z.number(),
+  allergens: z.array(z.string()),
+  price: z.number(),
+  prep_minutes: z.number(),
+  rating: z.number(),
+  estimated_eta_minutes: z.number(),
+  reason: z.string(),
+});
+
+const SuggestionsContextOutput = z.object({
+  city: z.string(),
+  timeSlot: z.enum(['breakfast', 'lunch', 'snack', 'dinner', 'late_night']),
+  timeLabel: z.string(),
+  weather: z
+    .object({
+      temperatureC: z.number(),
+      weatherCode: z.number(),
+      condition: z.enum(['rainy', 'hot', 'cold', 'cloudy', 'clear']),
+      label: z.string(),
+    })
+    .nullable(),
+  weatherFallback: z.boolean(),
+  summaryChip: z.string(),
 });
 
 function formatToolResult<T extends Record<string, unknown>>(data: T) {
@@ -387,6 +422,36 @@ export function createMcpServerForUser(userId: string): McpServer {
           },
         };
       }),
+  );
+
+  server.registerTool(
+    'get_suggestions',
+    {
+      description:
+        'Get up to 5 personalized dish suggestions based on local time of day in India and current city weather, strictly filtered by the user profile (diet, allergens, budget, and open restaurants).',
+      inputSchema: {
+        city: z
+          .string()
+          .min(1)
+          .max(60)
+          .optional()
+          .describe('Optional Indian city name (defaults to user profile city)'),
+        max_budget: z
+          .number()
+          .positive()
+          .max(100000)
+          .optional()
+          .describe('Optional maximum dish price in INR'),
+      },
+      outputSchema: {
+        context: SuggestionsContextOutput,
+        suggestions: z.array(SuggestionItemOutput),
+      },
+    },
+    async ({ city, max_budget }) =>
+      runLoggedTool('get_suggestions', userId, async () =>
+        getSuggestions(userId, { city, maxBudget: max_budget }),
+      ),
   );
 
   return server;

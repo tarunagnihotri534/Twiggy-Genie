@@ -85,6 +85,10 @@ erDiagram
   - Distance is computed using the **Haversine great-circle formula** (`haversineKm`) between the user's `lat`/`lng` (falling back to `CITY_COORDINATES[city]`) and the restaurant's `lat`/`lng`.
   - Travel time assumes ~24 km/h urban speed with a 5-minute floor: `max(5, round((km / 24) * 60))` (or 12 minutes if coordinates are absent).
   - Total ETA = `prep_minutes + travelMinutes`.
+- **Time-of-Day & Weather Suggestions (`apps/server/src/services/suggestions.ts`, `GET /api/suggestions`, `get_suggestions`):**
+  - **Real inputs:** Maps `Asia/Kolkata` local hour to `breakfast` (05–10), `lunch` (11–15), `snack` (16–18), `dinner` (19–22), or `late_night` (23–04), and fetches live weather (`temperature_2m`, `weather_code`) from Open-Meteo for the 6 dataset cities (`CITY_COORDINATES`) with a 2-second timeout and 10-minute in-memory cache per city.
+  - **Fallback:** If Open-Meteo fails or times out, `getWeatherForCity` returns `null` (`weatherFallback: true`) and `get_suggestions` ranks dishes using time-of-day only without ever failing the tool.
+  - **Guardrails & Untrusted Text:** Every candidate dish is filtered through `checkDishGuardrails`, budget limits, and `is_open = true`, and restaurant/dish text is sanitized with `sanitizeUntrustedText` (`description_untrusted`).
 
 ---
 
@@ -169,6 +173,7 @@ sequenceDiagram
   - *Ask 1 clarifying question:* When the request lacks actionable constraints (e.g., `"something nice"`, `"surprise me"`), the agent asks one concise question instead of adding random items.
   - *Act immediately:* When constraints are clear (e.g., `"Spicy veg under ₹300"`), it searches, inspects the menu, adds a single safe item (`quantity: 1` unless asked for more), and calls `preview_order`.
 - **Multi-Turn Edits:** On `"make it two"` or `"swap for something less spicy"`, the agent inspects the cart with `view_cart` and updates via MCP tools.
+- **Contextual Suggestions:** On open-ended prompts (`"what should I eat"`, `"suggest something"`, `"kuch suggest karo"`, `"kya khaun"`), Genie calls `get_suggestions`, while `ChatWorkspace.tsx` asynchronously loads `GET /api/suggestions` on mount to render a non-blocking context chip above the input and 3 empty-state suggestion cards with reason lines and one-tap Add buttons.
 - **Code-Level `"yes"` Gate & Hinglish:** In `route.ts`, `place_order` execution is blocked in TypeScript code unless `extractLatestPreviewState(messages).hasPreview` is `true` AND `isExplicitYes(lastUserText)` matches an unambiguous affirmative (`"yes"`, `"confirm"`, `"haan"`, `"haanji"`, `"kar do"`, `"theek hai"`, never questions or `"maybe"`).
 
 ---

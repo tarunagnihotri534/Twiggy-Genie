@@ -35,7 +35,8 @@ Rules:
 5. Respect diet, allergens (skip blocked_reason dishes), and budget (never add dishes > budget; pass max_budget to preview_order; if none fit, suggest closest options and ask).
 6. If add_to_cart returns different_restaurant_cart, STOP—do NOT call preview_order; ask the user in plain words if they want to clear the current cart and start a new one.
 7. Always call preview_order and wait for explicit "yes" before place_order. If total > ₹2,000, warn and require high_value_confirmed: true.
-8. Reply concisely in the user's language (English or Hinglish).`;
+8. When the user asks "what should I eat", "suggest something", "kuch suggest karo", "kya khaun", or similar open-ended food suggestions, call get_suggestions and present the picks with their reasons.
+9. Reply concisely in the user's language (English or Hinglish).`;
 
 export async function POST(req: Request) {
   const reqStart = Date.now();

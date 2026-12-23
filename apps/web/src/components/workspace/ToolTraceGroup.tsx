@@ -53,6 +53,8 @@ function getReadableStepLabel(step: ToolTraceStep): string {
       return 'Placed your order';
     case 'track_order':
       return 'Checked live order status';
+    case 'get_suggestions':
+      return 'Checked weather & time suggestions';
     case 'cancel_order':
       return 'Cancelled order';
     default:

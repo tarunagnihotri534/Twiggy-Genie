@@ -433,6 +433,25 @@ export async function createMcpToolSet(
       }),
       execute: async (args) => callMcp('cancel_order', args),
     }),
+
+    get_suggestions: tool({
+      description:
+        'Get up to 5 time-of-day and weather-aware dish suggestions filtered by user profile.',
+      inputSchema: z.object({
+        city: z.string().optional(),
+        max_budget: z.number().positive().optional(),
+      }),
+      execute: async (args) => {
+        const effectiveMaxBudget =
+          chatBudget && args.max_budget
+            ? Math.min(chatBudget, args.max_budget)
+            : (args.max_budget ?? chatBudget);
+        return callMcp('get_suggestions', {
+          ...(args.city ? { city: args.city } : {}),
+          ...(effectiveMaxBudget ? { max_budget: effectiveMaxBudget } : {}),
+        });
+      },
+    }),
   };
 
   return {
