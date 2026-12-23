@@ -598,14 +598,33 @@ describe('MCP Hardening Trap Suite (Official SDK Client -> /mcp)', () => {
     expect(closedRes.isError).toBe(true);
     expect(parseErr(closedRes).code).toBe('restaurant_closed');
 
-    // Mix restaurants trap
+    // Mix restaurants trap (includes current_restaurant and new_restaurant)
     await a.client.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D_SAFE_CHEAP', quantity: 1 } });
     const mixRes: any = await a.client.callTool({
       name: 'add_to_cart',
       arguments: { dish_id: 'D_R023', quantity: 1 },
     });
     expect(mixRes.isError).toBe(true);
-    expect(parseErr(mixRes).code).toBe('different_restaurant_cart');
+    const mixErr = parseErr(mixRes);
+    expect(mixErr.code).toBe('different_restaurant_cart');
+    expect(mixErr.current_restaurant.name).toBe('Dosa Junction 7');
+    expect(mixErr.new_restaurant.name).toBe('Chaat Point 23');
+
+    // Place order from R007 -> cart clears in same transaction -> adding from R023 must succeed!
+    const prev: any = await a.client.callTool({ name: 'preview_order', arguments: {} });
+    const placed: any = await a.client.callTool({
+      name: 'place_order',
+      arguments: { confirmation_id: prev.structuredContent.confirmation_id },
+    });
+    expect(placed.isError).toBeFalsy();
+    expect(placed.structuredContent.order.status).toBe('PLACED');
+
+    const afterPlaceAddOther: any = await a.client.callTool({
+      name: 'add_to_cart',
+      arguments: { dish_id: 'D_R023', quantity: 1 },
+    });
+    expect(afterPlaceAddOther.isError).toBeFalsy();
+    expect(afterPlaceAddOther.structuredContent.cart.restaurant_id).toBe('R023');
 
     await a.transport.close();
   });

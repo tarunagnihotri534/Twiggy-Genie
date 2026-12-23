@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sparkles,
@@ -9,6 +9,9 @@ import {
   Loader2,
   ChevronDown,
   RefreshCw,
+  Copy,
+  Check,
+  Trash2,
 } from 'lucide-react';
 import { formatFriendlyToolError } from '@/lib/mcp-tools';
 
@@ -57,14 +60,62 @@ function getReadableStepLabel(step: ToolTraceStep): string {
   }
 }
 
+function truncateArrays(val: any, maxItems = 5): { data: any; hasTruncated: boolean } {
+  let hasTruncated = false;
+  const walk = (node: any): any => {
+    if (Array.isArray(node)) {
+      if (node.length > maxItems) {
+        hasTruncated = true;
+        return [
+          ...node.slice(0, maxItems).map(walk),
+          `... (${node.length - maxItems} more items hidden)`,
+        ];
+      }
+      return node.map(walk);
+    }
+    if (node && typeof node === 'object') {
+      const out: Record<string, any> = {};
+      for (const k of Object.keys(node)) {
+        out[k] = walk(node[k]);
+      }
+      return out;
+    }
+    return node;
+  };
+  return { data: walk(val), hasTruncated };
+}
+
 interface ToolTraceGroupProps {
   steps: ToolTraceStep[];
   onRefreshPreview?: () => void;
+  onClearAndAdd?: (dishId: string, dishName: string, quantity: number) => Promise<void>;
 }
 
-export function ToolTraceGroup({ steps, onRefreshPreview }: ToolTraceGroupProps) {
+export function ToolTraceGroup({
+  steps,
+  onRefreshPreview,
+  onClearAndAdd,
+}: ToolTraceGroupProps) {
   const [expanded, setExpanded] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [showAllArrays, setShowAllArrays] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [clearing, setClearing] = useState(false);
+
+  const rawPayload = useMemo(
+    () =>
+      steps.map((s) => ({
+        tool: s.toolName,
+        args: s.args,
+        result: s.result,
+      })),
+    [steps],
+  );
+
+  const { data: truncatedPayload, hasTruncated } = useMemo(
+    () => truncateArrays(rawPayload, 5),
+    [rawPayload],
+  );
 
   if (steps.length === 0) return null;
 
@@ -73,6 +124,33 @@ export function ToolTraceGroup({ steps, onRefreshPreview }: ToolTraceGroupProps)
     (s) => s.state === 'result' && Boolean(s.result?.isError || s.result?.error),
   );
   const hasError = failedSteps.length > 0;
+
+  // Deduplicate warnings so each warning appears once
+  const uniqueWarnings: Array<ReturnType<typeof formatFriendlyToolError> & { id: string }> = [];
+  const seenMsg = new Set<string>();
+  for (const fs of failedSteps) {
+    const f = formatFriendlyToolError(fs.result);
+    if (!seenMsg.has(f.message)) {
+      seenMsg.add(f.message);
+      uniqueWarnings.push({ ...f, id: fs.id });
+    }
+  }
+
+  const displayedJson = JSON.stringify(
+    showAllArrays ? rawPayload : truncatedPayload,
+    null,
+    2,
+  );
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(rawPayload, null, 2));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard failures
+    }
+  };
 
   return (
     <div className="my-2 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-xs">
@@ -103,18 +181,17 @@ export function ToolTraceGroup({ steps, onRefreshPreview }: ToolTraceGroupProps)
         />
       </button>
 
-      {/* Always show friendly error banner if any step failed */}
-      {hasError && (
+      {/* Deduplicated friendly warnings */}
+      {uniqueWarnings.length > 0 && (
         <div className="border-t border-[var(--border)] bg-amber-500/10 px-3.5 py-2 text-[11px] text-amber-200">
-          {failedSteps.map((fs) => {
-            const friendly = formatFriendlyToolError(fs.result);
-            return (
-              <div
-                key={fs.id}
-                className="flex flex-wrap items-center justify-between gap-2 py-0.5"
-              >
-                <span>{friendly.message}</span>
-                {friendly.canRefreshPreview && onRefreshPreview && (
+          {uniqueWarnings.map((w) => (
+            <div
+              key={w.id}
+              className="flex flex-wrap items-center justify-between gap-2 py-0.5"
+            >
+              <span>{w.message}</span>
+              <div className="flex items-center gap-1.5">
+                {w.canRefreshPreview && onRefreshPreview && (
                   <button
                     type="button"
                     onClick={onRefreshPreview}
@@ -124,9 +201,31 @@ export function ToolTraceGroup({ steps, onRefreshPreview }: ToolTraceGroupProps)
                     Refresh Preview
                   </button>
                 )}
+                {w.clearAndAdd && onClearAndAdd && (
+                  <button
+                    type="button"
+                    disabled={clearing}
+                    onClick={async () => {
+                      setClearing(true);
+                      try {
+                        await onClearAndAdd(
+                          w.clearAndAdd!.dishId,
+                          w.clearAndAdd!.dishName,
+                          w.clearAndAdd!.quantity,
+                        );
+                      } finally {
+                        setClearing(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 text-[10px] font-semibold text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {clearing ? 'Switching...' : 'Clear and add'}
+                  </button>
+                )}
               </div>
-            );
-          })}
+            </div>
+          ))}
         </div>
       )}
 
@@ -144,53 +243,75 @@ export function ToolTraceGroup({ steps, onRefreshPreview }: ToolTraceGroupProps)
                 const err =
                   step.state === 'result' &&
                   Boolean(step.result?.isError || step.result?.error);
-                const friendly = err ? formatFriendlyToolError(step.result) : null;
+                const errCode = err ? step.result?.code : null;
                 return (
-                  <li key={step.id} className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-[var(--fg)]">
-                        {step.state !== 'result' ? (
-                          <Loader2 className="h-3 w-3 animate-spin text-[var(--fg-muted)]" />
-                        ) : err ? (
-                          <AlertCircle className="h-3 w-3 text-amber-400" />
-                        ) : (
-                          <CheckCircle2 className="h-3 w-3 text-[var(--fg)]" />
-                        )}
-                        <span>{getReadableStepLabel(step)}</span>
-                      </div>
-                      <span className="font-mono text-[10px] text-[var(--fg-subtle)]">
-                        {step.toolName}
-                      </span>
+                  <li key={step.id} className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[var(--fg)]">
+                      {step.state !== 'result' ? (
+                        <Loader2 className="h-3 w-3 animate-spin text-[var(--fg-muted)]" />
+                      ) : err ? (
+                        <AlertCircle className="h-3 w-3 text-amber-400" />
+                      ) : (
+                        <CheckCircle2 className="h-3 w-3 text-[var(--fg)]" />
+                      )}
+                      <span>{getReadableStepLabel(step)}</span>
+                      {errCode && (
+                        <span className="font-mono text-[10px] text-amber-300">
+                          ({errCode})
+                        </span>
+                      )}
                     </div>
-                    {friendly && (
-                      <p className="pl-5 text-[11px] text-amber-300">
-                        {friendly.message}
-                      </p>
-                    )}
+                    <span className="font-mono text-[10px] text-[var(--fg-subtle)]">
+                      {step.toolName}
+                    </span>
                   </li>
                 );
               })}
             </ul>
 
             <div className="mt-2.5 border-t border-[var(--border)] pt-2">
-              <button
-                type="button"
-                onClick={() => setShowDetails((v) => !v)}
-                className="font-mono text-[10px] text-[var(--fg-muted)] underline underline-offset-2 hover:text-[var(--fg)]"
-              >
-                {showDetails ? 'Hide Details' : 'Details (raw JSON)'}
-              </button>
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setShowDetails((v) => !v)}
+                  className="font-mono text-[10px] text-[var(--fg-muted)] underline underline-offset-2 hover:text-[var(--fg)]"
+                >
+                  {showDetails ? 'Hide Details' : 'Details (raw JSON)'}
+                </button>
+
+                {showDetails && (
+                  <div className="flex items-center gap-2">
+                    {hasTruncated && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllArrays((v) => !v)}
+                        className="font-mono text-[10px] text-[var(--fg-muted)] underline underline-offset-2 hover:text-[var(--fg)]"
+                      >
+                        {showAllArrays ? 'Show first 5' : 'Show all'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCopy}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg)] hover:border-[var(--border-strong)]"
+                    >
+                      {copied ? (
+                        <>
+                          <Check className="h-2.5 w-2.5" /> Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-2.5 w-2.5" /> Copy
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {showDetails && (
-                <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-[var(--bg)] p-2 font-mono text-[10px] text-[var(--fg-muted)]">
-                  {JSON.stringify(
-                    steps.map((s) => ({
-                      tool: s.toolName,
-                      args: s.args,
-                      result: s.result,
-                    })),
-                    null,
-                    2,
-                  )}
+                <pre className="mt-2 max-h-60 overflow-auto rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-[10px] text-[var(--fg-muted)]">
+                  {displayedJson}
                 </pre>
               )}
             </div>

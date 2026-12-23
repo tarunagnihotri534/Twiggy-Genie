@@ -92,6 +92,7 @@ export function ChatWorkspace({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
+  const completedToolCountRef = useRef<number>(0);
 
   useEffect(() => {
     setSessionBudget(profile.defaultBudget ?? null);
@@ -214,6 +215,27 @@ export function ChatWorkspace({
 
   const isLoading = status === 'submitted' || status === 'streaming';
 
+  // Refresh live cart & orders from server after every completed tool call
+  useEffect(() => {
+    let completed = 0;
+    for (const m of messages) {
+      const parts = (m as any).parts ?? [];
+      for (const p of parts) {
+        if (
+          typeof p?.type === 'string' &&
+          p.type.startsWith('tool-') &&
+          p.state === 'output-available'
+        ) {
+          completed++;
+        }
+      }
+    }
+    if (completed > completedToolCountRef.current) {
+      completedToolCountRef.current = completed;
+      refreshCommerceState();
+    }
+  }, [messages, refreshCommerceState]);
+
   // Smart auto-scroll: only scroll when user is near the bottom
   useEffect(() => {
     const el = scrollRef.current;
@@ -314,6 +336,32 @@ export function ChatWorkspace({
     } catch {
       setCart(prevCart);
       showToast('Network error adding dish', 'error');
+    }
+  };
+
+  const handleClearAndAdd = async (
+    dishId: string,
+    dishName: string,
+    quantity: number,
+  ) => {
+    await fetch(`${apiUrl}/api/cart`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const res = await fetch(`${apiUrl}/api/cart/items`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ dish_id: dishId, quantity }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      setCart(data.cart);
+      showToast(`Started new cart with ${dishName}`, 'success');
+    } else {
+      showToast(data.error ?? 'Could not add dish', 'error');
     }
   };
 
@@ -750,6 +798,7 @@ export function ChatWorkspace({
                           onRefreshPreview={() =>
                             sendMessage({ text: 'Please refresh the order preview' })
                           }
+                          onClearAndAdd={handleClearAndAdd}
                         />
                       )}
 

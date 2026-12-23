@@ -86,5 +86,18 @@ describe('Web Chat Gate, Budget Extraction & Friendly Errors (Bugs 1-3)', () => 
     );
     expect(budget.message).toContain('₹544');
     expect(budget.message).toContain('₹300');
+
+    const diffRest = formatFriendlyToolError(
+      JSON.stringify({
+        code: 'different_restaurant_cart',
+        current_restaurant: { id: 'R073', name: 'Tadka Cafe 73' },
+        new_restaurant: { id: 'R085', name: 'Sweet Corner 85' },
+        requested_dish: { id: 'D0851', name: 'Rasmalai', quantity: 1 },
+      }),
+    );
+    expect(diffRest.message).toBe(
+      'Your cart has items from Tadka Cafe 73. Start a new cart with Sweet Corner 85?',
+    );
+    expect(diffRest.clearAndAdd?.dishId).toBe('D0851');
   });
 });

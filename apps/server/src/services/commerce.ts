@@ -379,10 +379,23 @@ export async function addToCart(
     cart.restaurant_id !== dish.restaurant_id &&
     cart.items.length > 0
   ) {
+    const catalogue = await getCatalogue();
+    const currentRest = catalogue
+      ? catalogue.restaurantById.get(cart.restaurant_id)
+      : await prisma.restaurant.findUnique({
+          where: { id: cart.restaurant_id },
+          select: { id: true, name: true },
+        });
+    const currentName = currentRest?.name ?? cart.restaurant_id;
     throw new CommerceError(
       409,
       'different_restaurant_cart',
-      `Your cart already contains items from ${cart.restaurant_id}. Clear your cart before ordering from ${dish.restaurant_id}.`,
+      `Your cart has items from ${currentName}. Start a new cart with ${dish.restaurant.name}?`,
+      {
+        current_restaurant: { id: cart.restaurant_id, name: currentName },
+        new_restaurant: { id: dish.restaurant.id, name: dish.restaurant.name },
+        requested_dish: { id: dish.id, name: dish.name, quantity },
+      },
     );
   }
 

@@ -135,10 +135,40 @@ export function formatFriendlyToolError(rawError: any): {
   canRefreshPreview?: boolean;
   total?: number;
   limit?: number;
+  clearAndAdd?: {
+    dishId: string;
+    dishName: string;
+    quantity: number;
+    currentRestaurant?: string;
+    newRestaurant?: string;
+  };
 } {
   const parsed = safeParse(rawError);
   const code = parsed?.code;
   switch (code) {
+    case 'different_restaurant_cart': {
+      const cur = parsed?.current_restaurant?.name ?? 'another restaurant';
+      const next = parsed?.new_restaurant?.name ?? 'this restaurant';
+      const dish = parsed?.requested_dish;
+      return {
+        code,
+        message: `Your cart has items from ${cur}. Start a new cart with ${next}?`,
+        clearAndAdd: dish?.id
+          ? {
+              dishId: dish.id,
+              dishName: dish.name ?? dish.id,
+              quantity: dish.quantity ?? 1,
+              currentRestaurant: cur,
+              newRestaurant: next,
+            }
+          : undefined,
+      };
+    }
+    case 'cart_change_failed':
+      return {
+        code,
+        message: 'Could not preview because the last cart update failed.',
+      };
     case 'confirmation_expired':
       return {
         code,
@@ -209,10 +239,21 @@ export async function createMcpToolSet(
   await client.connect(transport);
 
   const turnCache = new Map<string, any>();
+  let lastCartChangeFailed = false;
+
+  const stableKey = (name: string, args: Record<string, unknown>) => {
+    const sorted = Object.keys(args)
+      .sort()
+      .reduce<Record<string, unknown>>((acc, k) => {
+        if (args[k] !== undefined) acc[k] = args[k];
+        return acc;
+      }, {});
+    return `${name}:${JSON.stringify(sorted)}`;
+  };
 
   const callMcp = async (name: string, args: Record<string, unknown>) => {
     const cacheable = name === 'search_restaurants' || name === 'get_menu' || name === 'view_cart';
-    const cacheKey = cacheable ? `${name}:${JSON.stringify(args)}` : '';
+    const cacheKey = cacheable ? stableKey(name, args) : '';
     if (cacheable && turnCache.has(cacheKey)) {
       return turnCache.get(cacheKey);
     }
@@ -226,6 +267,7 @@ export async function createMcpToolSet(
     console.log(JSON.stringify({ event: 'web_mcp_call', tool: name, latencyMs, isError: Boolean(res.isError) }));
 
     if (res.isError) {
+      if (name === 'add_to_cart') lastCartChangeFailed = true;
       const errText = res.content?.[0]?.text ?? 'Tool error';
       const parsed = safeParse(errText);
       return {
@@ -235,6 +277,7 @@ export async function createMcpToolSet(
         ...(parsed && typeof parsed === 'object' ? parsed : {}),
       };
     }
+    if (name === 'add_to_cart') lastCartChangeFailed = false;
     const out = res.structuredContent ?? safeParse(res);
     if (cacheable) {
       turnCache.set(cacheKey, out);
@@ -333,6 +376,14 @@ export async function createMcpToolSet(
         max_budget: z.number().int().positive().optional(),
       }),
       execute: async (args) => {
+        if (lastCartChangeFailed) {
+          return {
+            isError: true,
+            code: 'cart_change_failed',
+            error:
+              'Cannot preview order because the last add_to_cart failed. Ask the user how to proceed.',
+          };
+        }
         const stricterBudget =
           chatBudget && args.max_budget
             ? Math.min(chatBudget, args.max_budget)
