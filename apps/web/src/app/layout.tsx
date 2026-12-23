@@ -1,13 +1,14 @@
 import type { Metadata } from 'next';
-import { Inter, JetBrains_Mono } from 'next/font/google';
+import { Jost, JetBrains_Mono } from 'next/font/google';
 import { MotionConfig } from 'framer-motion';
 import { ThemeProvider } from '@/components/ui/ThemeToggle';
 import { ToastProvider } from '@/components/ui/ToastProvider';
 import './globals.css';
 
-const inter = Inter({
+const jost = Jost({
   subsets: ['latin'],
   variable: '--font-sans',
+  display: 'swap',
 });
 
 const jetbrainsMono = JetBrains_Mono({
@@ -35,7 +36,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} dark`} suppressHydrationWarning>
+    <html lang="en" className={`${jost.variable} ${jetbrainsMono.variable} dark`} suppressHydrationWarning>
       <body className="min-h-screen bg-[var(--bg)] text-[var(--fg)] antialiased selection:bg-[var(--accent)] selection:text-[var(--accent-fg)]">
         <MotionConfig reducedMotion="user">
           <ThemeProvider>
