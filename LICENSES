@@ -1,0 +1,9 @@
+# Third-Party Licenses and Attributions
+
+## Twemoji Graphics (Dish & Cuisine Icons)
+
+- **Source:** Twemoji (`https://github.com/jdecked/twemoji`, originally created by Twitter)
+- **Bundled Asset:** `apps/web/public/dish-icons.svg` (41 optimized SVG symbols, 76.40 KB)
+- **Graphics License:** Creative Commons Attribution 4.0 International (CC-BY 4.0)
+  - https://creativecommons.org/licenses/by/4.0/
+- **Attribution:** Copyright 2020 Twitter, Inc. and other contributors (and jdecked/twemoji contributors). Graphics licensed under CC-BY 4.0.

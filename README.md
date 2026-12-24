@@ -278,5 +278,5 @@ twiggy-genie/
 
 ### Tech Stack, License, and Credits
 - **Tech Stack:** TypeScript, Node.js, Express, Prisma, Supabase Postgres, `@modelcontextprotocol/sdk`, Zod, Next.js 15, Tailwind CSS, Framer Motion, Vercel AI SDK, Vitest.
-- **License:** No explicit `LICENSE` file is present in this repository (hackathon submission).
-- **Credits:** Built by Tarun Agnihotri for India AI Open (Round 2 — Twiggy Genie).
+- **License:** See [LICENSES](LICENSES) for third-party icon licensing (Twemoji SVG graphics by Twitter/jdecked, licensed under CC-BY 4.0).
+- **Credits:** Built by Tarun Agnihotri for India AI Open (Round 2 — Twiggy Genie). Dish & cuisine icons powered by Twemoji (`CC-BY 4.0`).

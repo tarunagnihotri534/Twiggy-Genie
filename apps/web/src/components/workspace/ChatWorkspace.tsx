@@ -3,6 +3,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { DishIcon } from '@/components/ui/DishIcon';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -780,20 +781,25 @@ export function ChatWorkspace({
                         className="flex flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 transition hover:border-[var(--border-strong)]"
                       >
                         <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="text-xs font-semibold text-[var(--fg)] line-clamp-1">
-                              {s.name}
-                            </span>
-                            <span
-                              className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
-                                s.veg_type === 'veg' ? 'bg-emerald-500' : 'bg-amber-500'
-                              }`}
-                              title={s.veg_type}
-                            />
+                          <div className="flex items-start gap-2.5">
+                            <DishIcon name={s.name} size={40} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-xs font-semibold text-[var(--fg)] line-clamp-1">
+                                  {s.name}
+                                </span>
+                                <span
+                                  className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                                    s.veg_type === 'veg' ? 'bg-emerald-500' : 'bg-amber-500'
+                                  }`}
+                                  title={s.veg_type}
+                                />
+                              </div>
+                              <p className="mt-0.5 text-[11px] text-[var(--fg-muted)] line-clamp-1">
+                                {s.restaurant_name} · {s.estimated_eta_minutes}m
+                              </p>
+                            </div>
                           </div>
-                          <p className="mt-0.5 text-[11px] text-[var(--fg-muted)] line-clamp-1">
-                            {s.restaurant_name} · {s.estimated_eta_minutes}m
-                          </p>
                           <p className="mt-2 text-[11px] leading-snug text-[var(--fg-subtle)]">
                             {s.reason}
                           </p>

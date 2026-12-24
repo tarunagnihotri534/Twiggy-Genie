@@ -14,6 +14,7 @@ import {
 import { UserProfile } from '@/components/auth/AuthPanel';
 import { OrderData } from '@/components/CartPanel';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
+import { DishIcon } from '@/components/ui/DishIcon';
 
 interface LeftSidebarProps {
   profile: UserProfile;
@@ -152,17 +153,22 @@ export function LeftSidebar({
                   onClick={() => onTrackOrderPrompt(o.id)}
                   className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2 text-left transition hover:border-[var(--border-strong)]"
                 >
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="truncate font-medium text-[var(--fg)]">
-                      {o.restaurant?.name ?? o.restaurant_id}
-                    </span>
-                    <span className="font-mono text-[var(--fg)]">
-                      ₹{o.totalAmount}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between text-[10px] text-[var(--fg-muted)]">
-                    <span>{o.status.replace(/_/g, ' ')}</span>
-                    <span>{o.items.length} item(s)</span>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <DishIcon name={o.items[0]?.name} size={24} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate font-medium text-[var(--fg)]">
+                          {o.restaurant?.name ?? o.restaurant_id}
+                        </span>
+                        <span className="shrink-0 font-mono text-[var(--fg)]">
+                          ₹{o.totalAmount}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between text-[10px] text-[var(--fg-muted)]">
+                        <span>{o.status.replace(/_/g, ' ')}</span>
+                        <span>{o.items.length} item(s)</span>
+                      </div>
+                    </div>
                   </div>
                 </button>
               ))}

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { SpotlightCard } from './ui/SpotlightCard';
 import { ShinyBadge } from './ui/ShinyBadge';
+import { DishIcon } from './ui/DishIcon';
 
 export interface CartItemData {
   dish_id: string;
@@ -192,22 +193,25 @@ export function CartPanel({
                   exit={{ opacity: 0, height: 0 }}
                   className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
                 >
-                  <div className="min-w-0 pr-2">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`h-2 w-2 shrink-0 rounded-full ${
-                          item.veg_type === 'veg'
-                            ? 'bg-emerald-400'
-                            : 'border border-[var(--fg-muted)] bg-transparent'
-                        }`}
-                        title={item.veg_type}
-                      />
-                      <span className="truncate text-xs font-medium text-[var(--fg)]">
-                        {item.name}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
-                      ₹{item.price} × {item.quantity} = ₹{item.lineTotal}
+                  <div className="flex min-w-0 items-center gap-2.5 pr-2">
+                    <DishIcon name={item.name} size={32} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`h-2 w-2 shrink-0 rounded-full ${
+                            item.veg_type === 'veg'
+                              ? 'bg-emerald-400'
+                              : 'border border-[var(--fg-muted)] bg-transparent'
+                          }`}
+                          title={item.veg_type}
+                        />
+                        <span className="truncate text-xs font-medium text-[var(--fg)]">
+                          {item.name}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
+                        ₹{item.price} × {item.quantity} = ₹{item.lineTotal}
+                      </div>
                     </div>
                   </div>
 
@@ -316,10 +320,13 @@ export function CartPanel({
                     </ShinyBadge>
                   </div>
 
-                  <div className="mt-1.5 flex items-center justify-between text-xs text-[var(--fg)]">
-                    <span className="truncate pr-2">
-                      {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                    </span>
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-[var(--fg)]">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <DishIcon name={order.items[0]?.name} size={24} />
+                      <span className="truncate pr-2">
+                        {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                      </span>
+                    </div>
                     <span className="shrink-0 font-mono font-semibold">₹{order.totalAmount}</span>
                   </div>
 

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { UserProfile } from '@/components/auth/AuthPanel';
 import { OrderData } from '@/components/CartPanel';
+import { DishIcon } from '@/components/ui/DishIcon';
 
 export interface DishCardItem {
   id: string;
@@ -57,47 +58,52 @@ export function DishSuggestionGrid({
             }`}
           >
             <div>
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                      d.veg_type === 'veg'
-                        ? 'bg-emerald-400'
-                        : d.veg_type === 'egg'
-                          ? 'bg-amber-400'
-                          : 'bg-red-400'
-                    }`}
-                    title={d.veg_type}
-                  />
-                  <span className="font-semibold text-[var(--fg)]">{d.name}</span>
-                </div>
-                <span className="shrink-0 font-mono font-bold text-[var(--fg)]">
-                  ₹{d.price}
-                </span>
-              </div>
+              <div className="flex items-start gap-2.5">
+                <DishIcon name={d.name} size={40} blocked={blocked} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                          d.veg_type === 'veg'
+                            ? 'bg-emerald-400'
+                            : d.veg_type === 'egg'
+                              ? 'bg-amber-400'
+                              : 'bg-red-400'
+                        }`}
+                        title={d.veg_type}
+                      />
+                      <span className="truncate font-semibold text-[var(--fg)]">{d.name}</span>
+                    </div>
+                    <span className="shrink-0 font-mono font-bold text-[var(--fg)]">
+                      ₹{d.price}
+                    </span>
+                  </div>
 
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-[var(--fg-muted)]">
-                <span>{restaurantName}</span>
-                <span className="inline-flex items-center gap-0.5">
-                  <Star className="h-2.5 w-2.5" />
-                  {d.rating}
-                </span>
-                {d.estimated_eta_minutes && (
-                  <span className="inline-flex items-center gap-0.5">
-                    <Clock className="h-2.5 w-2.5" />
-                    {d.estimated_eta_minutes}m
-                  </span>
-                )}
-                {d.spice_level > 0 && (
-                  <span
-                    className="inline-flex items-center"
-                    title={`Spice ${d.spice_level}/5`}
-                  >
-                    {Array.from({ length: Math.min(5, d.spice_level) }).map((_, i) => (
-                      <Flame key={i} className="h-2.5 w-2.5 text-orange-400" />
-                    ))}
-                  </span>
-                )}
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-[var(--fg-muted)]">
+                    <span>{restaurantName}</span>
+                    <span className="inline-flex items-center gap-0.5">
+                      <Star className="h-2.5 w-2.5" />
+                      {d.rating}
+                    </span>
+                    {d.estimated_eta_minutes && (
+                      <span className="inline-flex items-center gap-0.5">
+                        <Clock className="h-2.5 w-2.5" />
+                        {d.estimated_eta_minutes}m
+                      </span>
+                    )}
+                    {d.spice_level > 0 && (
+                      <span
+                        className="inline-flex items-center"
+                        title={`Spice ${d.spice_level}/5`}
+                      >
+                        {Array.from({ length: Math.min(5, d.spice_level) }).map((_, i) => (
+                          <Flame key={i} className="h-2.5 w-2.5 text-orange-400" />
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -181,13 +187,16 @@ export function OrderPreviewCard({
         </span>
       </div>
 
-      <div className="space-y-1 border-y border-[var(--border)] py-2">
+      <div className="space-y-1.5 border-y border-[var(--border)] py-2">
         {(preview.items ?? []).map((item: any) => (
-          <div key={item.dish_id} className="flex items-center justify-between">
-            <span className="text-[var(--fg)]">
-              {item.quantity}× {item.name}
-            </span>
-            <span className="font-mono text-[var(--fg)]">₹{item.lineTotal}</span>
+          <div key={item.dish_id} className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <DishIcon name={item.name} size={24} />
+              <span className="truncate text-[var(--fg)]">
+                {item.quantity}× {item.name}
+              </span>
+            </div>
+            <span className="shrink-0 font-mono text-[var(--fg)]">₹{item.lineTotal}</span>
           </div>
         ))}
       </div>
@@ -289,6 +298,22 @@ export function OrderPlacedCard({
           {status.replace(/_/g, ' ')}
         </span>
       </div>
+
+      {Array.isArray(current?.items) && current.items.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          {current.items.slice(0, 3).map((item: any) => (
+            <div
+              key={item.dish_id ?? item.name}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--fg)]"
+            >
+              <DishIcon name={item.name} size={24} />
+              <span>
+                {item.quantity}× {item.name}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {status !== 'CANCELLED' && (
         <div className="mt-3 grid grid-cols-5 gap-1">
