@@ -132,7 +132,7 @@ sequenceDiagram
   alt count != 1
     DB-->>M: Rollback -> confirmation_invalid
   else count == 1
-    M->>DB: INSERT Order + OrderItems; CLEAR Cart
+    M->>DB: INSERT Order + OrderItems and CLEAR Cart
     DB-->>M: COMMIT -> Order (PLACED)
   end
 ```
