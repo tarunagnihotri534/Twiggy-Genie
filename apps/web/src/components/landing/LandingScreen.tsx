@@ -6,7 +6,7 @@ import { ShieldCheck, Terminal, Lock } from 'lucide-react';
 import { BlurText } from '@/components/ui/BlurText';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { AuthPanel, UserProfile } from '@/components/auth/AuthPanel';
-import { AnimatedChatDemo } from './AnimatedChatDemo';
+import { MobileShowcase } from './MobileShowcase';
 
 interface LandingScreenProps {
   apiUrl: string;
@@ -58,8 +58,8 @@ export function LandingScreen({ apiUrl, onAuthenticated }: LandingScreenProps) {
             </span>
           </div>
 
-          {/* Looping Animated Chat Demo (compact on mobile, full on desktop) */}
-          <AnimatedChatDemo />
+          {/* Mobile App UI Showcase (replaces Ride Sharing template with Twiggy Genie screens) */}
+          <MobileShowcase />
         </section>
 
         {/* Right 40% (5 of 12 cols): Auth Panel always visible on first load */}
