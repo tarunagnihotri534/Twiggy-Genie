@@ -19,12 +19,17 @@ export interface UserProfile {
 interface AuthPanelProps {
   apiUrl: string;
   onAuthenticated: (token: string, profile: UserProfile) => void;
+  initialTab?: AuthTab;
 }
 
 type AuthTab = 'login' | 'signup' | 'quick';
 
-export function AuthPanel({ apiUrl, onAuthenticated }: AuthPanelProps) {
-  const [tab, setTab] = useState<AuthTab>('login');
+export function AuthPanel({
+  apiUrl,
+  onAuthenticated,
+  initialTab = 'login',
+}: AuthPanelProps) {
+  const [tab, setTab] = useState<AuthTab>(initialTab);
   const [signupStep, setSignupStep] = useState<1 | 2>(1);
 
   // Login / Signup Step 1
