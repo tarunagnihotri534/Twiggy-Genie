@@ -41,6 +41,8 @@ import {
   HiddenSummaryChip,
   HiddenSummaryData,
 } from './RichChatCards';
+import { BrowseRestaurantsView } from './BrowseRestaurantsView';
+import { OrdersView } from './OrdersView';
 import { useToast } from '@/components/ui/ToastProvider';
 
 const EditProfileModal = dynamic(
@@ -138,6 +140,15 @@ export function ChatWorkspace({
   const [reorderingId, setReorderingId] = useState<string | null>(null);
   const [liveStatusLines, setLiveStatusLines] = useState<string[]>([]);
   const lastSeenOrderStatusRef = useRef<Record<string, string>>({});
+  const [activeView, setActiveView] = useState<'chat' | 'browse' | 'orders'>('chat');
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string;
+    discountAmount: number;
+    finalTotal: number;
+  } | null>(null);
+  const [applicableCoupons, setApplicableCoupons] = useState<
+    Array<{ code: string; estimatedDiscount: number; minOrder: number }>
+  >([]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
@@ -509,7 +520,11 @@ export function ChatWorkspace({
     setInput('');
   };
 
-  const handleAddDishDirect = async (dishId: string, dishName: string) => {
+  const handleAddDishDirect = async (
+    dishId: string,
+    dishName: string,
+    quantity: number = 1,
+  ) => {
     const prevCart = cart;
     // Optimistic update if dish already exists in cart
     if (cart) {
@@ -517,7 +532,11 @@ export function ChatWorkspace({
       if (existing) {
         const updatedItems = cart.items.map((i) =>
           i.dish_id === dishId
-            ? { ...i, quantity: i.quantity + 1, lineTotal: i.price * (i.quantity + 1) }
+            ? {
+                ...i,
+                quantity: Math.min(20, i.quantity + quantity),
+                lineTotal: i.price * Math.min(20, i.quantity + quantity),
+              }
             : i,
         );
         setCart({
@@ -535,7 +554,7 @@ export function ChatWorkspace({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ dish_id: dishId, quantity: 1 }),
+        body: JSON.stringify({ dish_id: dishId, quantity }),
       });
       const data = await res.json();
       if (res.ok) {
@@ -554,7 +573,7 @@ export function ChatWorkspace({
   const handleClearAndAdd = async (
     dishId: string,
     dishName: string,
-    quantity: number,
+    quantity: number = 1,
   ) => {
     await fetch(`${apiUrl}/api/cart`, {
       method: 'DELETE',
@@ -575,6 +594,66 @@ export function ChatWorkspace({
     } else {
       showToast(data.error ?? 'Could not add dish', 'error');
     }
+  };
+
+  useEffect(() => {
+    if (!cart || cart.items.length === 0) {
+      setAppliedCoupon(null);
+      setApplicableCoupons([]);
+      return;
+    }
+    let active = true;
+    fetch(`${apiUrl}/api/coupons/applicable`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && Array.isArray(d?.coupons)) {
+          setApplicableCoupons(d.coupons);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [apiUrl, token, cart?.totalAmount, cart?.items.length]);
+
+  const handleApplyCoupon = async (
+    code: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch(`${apiUrl}/api/coupons/validate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ coupon_code: code }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false, error: data.error ?? 'Invalid coupon' };
+      }
+      setAppliedCoupon({
+        code: data.coupon_code,
+        discountAmount: data.discountAmount,
+        finalTotal: data.totalAmount,
+      });
+      showToast(`Applied ${data.coupon_code}: saved ₹${data.discountAmount}`, 'success');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error validating coupon' };
+    }
+  };
+
+  const handleReviewOrder = (couponCode?: string) => {
+    setActiveView('chat');
+    setMobileCartOpen(false);
+    sendMessage({
+      text: couponCode
+        ? `Please preview my order with coupon ${couponCode}`
+        : 'Please preview my order',
+    });
   };
 
   const handleReorderUsual = async (orderId: string) => {
@@ -928,13 +1007,70 @@ export function ChatWorkspace({
           </div>
         </div>
 
-        {/* Messages */}
+        {/* Top View Switcher */}
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)]/70 px-4 py-2">
+          <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--bg)] p-0.5 text-xs">
+            {(
+              [
+                { id: 'chat', label: 'Chat' },
+                { id: 'browse', label: 'Browse Restaurants' },
+                {
+                  id: 'orders',
+                  label: `Orders${orders.length > 0 ? ` (${orders.length})` : ''}`,
+                },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveView(t.id)}
+                className={`rounded-lg px-3 py-1 font-medium transition ${
+                  activeView === t.id
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <span className="hidden text-[11px] text-[var(--fg-muted)] sm:inline">
+            {profile.city} · {profile.diet}
+          </span>
+        </div>
+
+        {/* Messages / Browse / Orders Area */}
         <div
           ref={scrollRef}
           onScroll={handleScroll}
           className="flex-1 space-y-4 overflow-y-auto px-4 pb-20 pt-6 sm:px-6 lg:pb-6"
         >
-          {messages.length === 0 ? (
+          {activeView === 'browse' ? (
+            <BrowseRestaurantsView
+              apiUrl={apiUrl}
+              token={token}
+              city={profile.city}
+              cart={cart}
+              onAddDish={handleAddDishDirect}
+              onUpdateQty={(dishId, qty) => handleUpdateQty(dishId, qty)}
+              onClearAndAdd={handleClearAndAdd}
+            />
+          ) : activeView === 'orders' ? (
+            <OrdersView
+              orders={orders}
+              address={profile.city}
+              city={profile.city}
+              onCancelOrder={handleCancelOrder}
+              onReorder={(id) => {
+                setActiveView('chat');
+                handleReorderUsual(id);
+              }}
+              onPromptClick={(p) => {
+                setActiveView('chat');
+                sendWithFilters(p);
+              }}
+            />
+          ) : messages.length === 0 ? (
             <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center text-center">
               <div className="mb-4">
                 <BrandLogo priority className="h-20 w-auto sm:h-24" />
@@ -1456,6 +1592,11 @@ export function ChatWorkspace({
           onCancelOrder={handleCancelOrder}
           onPromptClick={(p) => sendWithFilters(p)}
           hasPendingPreview={hasPendingPreview}
+          onReviewOrder={handleReviewOrder}
+          appliedCoupon={appliedCoupon}
+          applicableCoupons={applicableCoupons}
+          onApplyCoupon={handleApplyCoupon}
+          onRemoveCoupon={() => setAppliedCoupon(null)}
         />
       </div>
 
@@ -1555,6 +1696,11 @@ export function ChatWorkspace({
                     sendWithFilters(p);
                   }}
                   hasPendingPreview={hasPendingPreview}
+                  onReviewOrder={handleReviewOrder}
+                  appliedCoupon={appliedCoupon}
+                  applicableCoupons={applicableCoupons}
+                  onApplyCoupon={handleApplyCoupon}
+                  onRemoveCoupon={() => setAppliedCoupon(null)}
                 />
               </div>
             </motion.div>

@@ -138,7 +138,8 @@ sequenceDiagram
 ```
 
 - **Why `confirmation_id` Lives in Code:** Prompts can be bypassed by external MCP clients or prompt injections. Storing `OrderConfirmation` server-side guarantees no client can place an order without first previewing the exact cart.
-- **`cartSnapshotHash` & TTL:** SHA-256 of `${restaurant_id}::${totalAmount}::${sorted(dish_id:quantity)}`, with a **5-minute expiry** (`confirmation_expired`). Any cart edit (`addToCart`, `updateCartItemQuantity`, `clearCart`) changes the hash and marks unused confirmations `used: true`.
+- **`cartSnapshotHash` & TTL:** SHA-256 of `${restaurant_id}::${finalTotal}::${sorted(dish_id:quantity)}${couponCode ? '::' + couponCode : ''}`, with a **5-minute expiry** (`confirmation_expired`). Any cart edit (`addToCart`, `updateCartItemQuantity`, `clearCart`) or coupon change invalidates unused confirmations (`used: true`).
+- **Server-Enforced Coupons:** `preview_order` accepts an optional `coupon_code`, validates active status, `validFrom`/`validUntil`, `minOrder`, and `perUserLimit` on the server, and computes `discountAmount` and `finalTotal`. Budget and the ₹2,000 high-value confirmation gate use `finalTotal` (the amount actually paid after discount), while allergen and diet checks remain unaffected. `place_order` re-validates the coupon and records `CouponRedemption` inside the same `prisma.$transaction` as claiming the confirmation and creating the order, preventing concurrent double-use.
 - **Atomic Claim, Rollback, and Idempotency:** Claiming the confirmation and creating the order happen in one `prisma.$transaction`. If `order.create` fails, the transaction rolls back so `used` stays `false` (the confirmation is not burned). Concurrent or repeated calls with the same `confirmation_id` fail with `confirmation_invalid` (`count !== 1`), preventing duplicate orders.
 
 ---

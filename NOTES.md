@@ -78,3 +78,16 @@ Ran `npm run eval` (25 intents, `google/gemini-3.5-flash-lite`, concurrency 3):
   - Uses a 15-minute `stream_token` minted by `POST /api/orders/:id/stream-token` so `EventSource` never puts the main JWT in the URL. Sets `X-Accel-Buffering: no` and `Cache-Control: no-cache, no-transform` for Render, sends 15s heartbeats, closes at `DELIVERED`/`CANCELLED`, and falls back to 5s polling if SSE drops.
 - **What Genie Hid For You (`hidden_summary`):**
   - Read-only counts and up to 5 sanitized dish name examples per reason (`allergen`, `diet`, `over_budget`, `restaurant_closed`, `too_slow`) on `search_restaurants` and `get_menu`, rendered in an expandable chip with no override option.
+
+
+---
+
+## Browse Restaurants, Quantity Steppers, Coupons & Orders Panel
+
+- **Coupons (`Coupon` + `CouponRedemption`):**
+  - 5 seeded coupons (`WELCOME50`, `SAVE10`, `FEAST150`, `PARTY20`, `EXPIRED25`) validated server-side with `coupon_invalid`, `coupon_expired`, `coupon_min_order_not_met`, and `coupon_already_used`.
+  - Budget and ₹2,000 high-value checks operate on `finalTotal` (after discount); allergen/diet checks are unaffected.
+  - `cartSnapshotHash` binds `finalTotal` and `couponCode`, and `placeOrder` re-validates and writes `CouponRedemption` inside the same DB transaction.
+- **UI Views:**
+  - Top switcher in `ChatWorkspace.tsx` for **Chat**, **Browse Restaurants** (`BrowseRestaurantsView.tsx`, using `/api/restaurants` & `/api/restaurants/:id/menu` with 1–20 steppers and different-restaurant prompt), and **Orders** (`OrdersView.tsx`, Active/Past tabs, order details modal, live stepper, Cancel, and Reorder).
+  - `CartPanel.tsx` adds collapsible `"Have a coupon?"` input, tappable applicable coupon chips, strikethrough subtotal, and sticky **Review order** checkout.

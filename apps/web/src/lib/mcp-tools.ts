@@ -373,9 +373,10 @@ export async function createMcpToolSet(
 
     preview_order: tool({
       description:
-        'Preview the current cart and generate a confirmation_id. Pass max_budget if the user stated a budget limit. Always call this and show the summary to the user BEFORE placing an order.',
+        'Preview the current cart and generate a confirmation_id. Pass max_budget if the user stated a budget limit, and optional coupon_code if the user applied a coupon. Always call this and show the summary to the user BEFORE placing an order.',
       inputSchema: z.object({
         max_budget: z.number().int().positive().optional(),
+        coupon_code: z.string().max(32).optional(),
       }),
       execute: async (args) => {
         if (lastCartChangeFailed) {

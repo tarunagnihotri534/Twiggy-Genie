@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ShoppingBag,
@@ -12,6 +12,8 @@ import {
   Package,
   Check,
   Wand2,
+  Tag,
+  X,
 } from 'lucide-react';
 import { SpotlightCard } from './ui/SpotlightCard';
 import { ShinyBadge } from './ui/ShinyBadge';
@@ -70,6 +72,11 @@ interface CartPanelProps {
   onCancelOrder: (orderId: string) => void;
   onPromptClick?: (prompt: string) => void;
   hasPendingPreview: boolean;
+  onReviewOrder?: (couponCode?: string) => void;
+  appliedCoupon?: { code: string; discountAmount: number; finalTotal: number } | null;
+  applicableCoupons?: Array<{ code: string; estimatedDiscount: number; minOrder: number }>;
+  onApplyCoupon?: (code: string) => Promise<{ ok: boolean; error?: string }>;
+  onRemoveCoupon?: () => void;
 }
 
 export function CartPanel({
@@ -83,9 +90,21 @@ export function CartPanel({
   onCancelOrder,
   onPromptClick,
   hasPendingPreview,
+  onReviewOrder,
+  appliedCoupon,
+  applicableCoupons = [],
+  onApplyCoupon,
+  onRemoveCoupon,
 }: CartPanelProps) {
+  const [couponOpen, setCouponOpen] = useState(false);
+  const [couponInput, setCouponInput] = useState('');
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [applyingCoupon, setApplyingCoupon] = useState(false);
+
   const items = cart?.items ?? [];
-  const total = cart?.totalAmount ?? 0;
+  const subtotal = cart?.totalAmount ?? 0;
+  const discount = appliedCoupon?.discountAmount ?? 0;
+  const total = Math.max(0, subtotal - discount);
   const overBudget = Boolean(activeBudget && total > activeBudget);
   const budgetPct = activeBudget
     ? Math.min(100, Math.round((total / activeBudget) * 100))
@@ -234,8 +253,9 @@ export function CartPanel({
                     </motion.span>
                     <button
                       type="button"
-                      onClick={() => onUpdateQty(item.dish_id, item.quantity + 1, item)}
-                      className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
+                      disabled={item.quantity >= 20}
+                      onClick={() => onUpdateQty(item.dish_id, Math.min(20, item.quantity + 1), item)}
+                      className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)] disabled:opacity-30"
                       aria-label="Increase quantity"
                     >
                       <Plus className="h-3 w-3" />
@@ -245,7 +265,102 @@ export function CartPanel({
               ))}
             </AnimatePresence>
 
-            <div className="mt-3 space-y-2 border-t border-[var(--border)] pt-3">
+            {/* Collapsible Coupon Box */}
+            {onApplyCoupon && (
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs">
+                {appliedCoupon ? (
+                  <div className="flex items-center justify-between gap-2 text-emerald-400">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <Tag className="h-3.5 w-3.5" />
+                      {appliedCoupon.code} applied (saved ₹{appliedCoupon.discountAmount})
+                    </span>
+                    {onRemoveCoupon && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRemoveCoupon();
+                          setCouponError(null);
+                        }}
+                        aria-label="Remove coupon"
+                        className="rounded p-0.5 text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setCouponOpen((v) => !v)}
+                      className="flex w-full items-center justify-between text-[11px] font-medium text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Tag className="h-3 w-3" />
+                        Have a coupon?
+                      </span>
+                      <span>{couponOpen ? 'Hide' : 'Apply'}</span>
+                    </button>
+
+                    {couponOpen && (
+                      <div className="mt-2 space-y-2">
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={couponInput}
+                            onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                            placeholder="e.g. WELCOME50"
+                            className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--fg)] focus:border-[var(--border-strong)] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={applyingCoupon || !couponInput.trim()}
+                            onClick={async () => {
+                              setApplyingCoupon(true);
+                              setCouponError(null);
+                              const res = await onApplyCoupon(couponInput.trim());
+                              if (!res.ok) setCouponError(res.error ?? 'Invalid coupon');
+                              setApplyingCoupon(false);
+                            }}
+                            className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent-fg)] disabled:opacity-40"
+                          >
+                            {applyingCoupon ? '...' : 'Apply'}
+                          </button>
+                        </div>
+
+                        {couponError && (
+                          <p className="text-[11px] text-red-400">{couponError}</p>
+                        )}
+
+                        {applicableCoupons.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {applicableCoupons.map((c) => (
+                              <button
+                                key={c.code}
+                                type="button"
+                                onClick={async () => {
+                                  setCouponInput(c.code);
+                                  setApplyingCoupon(true);
+                                  setCouponError(null);
+                                  const res = await onApplyCoupon(c.code);
+                                  if (!res.ok) setCouponError(res.error ?? 'Invalid coupon');
+                                  setApplyingCoupon(false);
+                                }}
+                                className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg)] hover:border-[var(--border-strong)]"
+                              >
+                                {c.code} (-₹{c.estimatedDiscount})
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="sticky bottom-0 mt-3 space-y-2 border-t border-[var(--border)] bg-[var(--surface)] pt-3">
               <div className="flex items-center justify-between text-xs text-[var(--fg-muted)]">
                 <span className="inline-flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5" />
@@ -256,9 +371,23 @@ export function CartPanel({
                 </span>
               </div>
 
+              {discount > 0 && (
+                <div className="flex items-center justify-between text-xs text-emerald-400">
+                  <span>Discount ({appliedCoupon?.code})</span>
+                  <span className="font-mono">-₹{discount}</span>
+                </div>
+              )}
+
               <div className="flex items-center justify-between text-sm font-semibold text-[var(--fg)]">
                 <span>Total</span>
-                <span className="font-mono">₹{total}</span>
+                <span className="font-mono">
+                  {discount > 0 && (
+                    <span className="mr-1.5 text-xs font-normal text-[var(--fg-muted)] line-through">
+                      ₹{subtotal}
+                    </span>
+                  )}
+                  ₹{total}
+                </span>
               </div>
 
               {total > 2000 && (
@@ -270,7 +399,7 @@ export function CartPanel({
                 </div>
               )}
 
-              {hasPendingPreview && (
+              {hasPendingPreview ? (
                 <motion.button
                   whileHover={{ scale: 1.01 }}
                   whileTap={{ scale: 0.99 }}
@@ -281,7 +410,15 @@ export function CartPanel({
                   <Check className="h-3.5 w-3.5" />
                   Confirm Order (&ldquo;Yes&rdquo;)
                 </motion.button>
-              )}
+              ) : onReviewOrder ? (
+                <button
+                  type="button"
+                  onClick={() => onReviewOrder(appliedCoupon?.code)}
+                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-semibold text-[var(--accent-fg)] transition hover:opacity-90"
+                >
+                  Review order (₹{total})
+                </button>
+              ) : null}
             </div>
           </div>
         )}

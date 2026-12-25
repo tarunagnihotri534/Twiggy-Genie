@@ -17,14 +17,16 @@ export function computeCartSnapshotHash(
   restaurantId: string | null,
   items: Array<{ dish_id: string; quantity: number }>,
   totalAmount: number,
+  couponCode?: string | null,
 ): string {
   const normalized = items
     .map((i) => `${i.dish_id}:${i.quantity}`)
     .sort()
     .join('|');
+  const couponPart = couponCode ? `::${couponCode.trim().toUpperCase()}` : '';
   return crypto
     .createHash('sha256')
-    .update(`${restaurantId ?? ''}::${totalAmount}::${normalized}`)
+    .update(`${restaurantId ?? ''}::${totalAmount}::${normalized}${couponPart}`)
     .digest('hex');
 }
 
@@ -681,7 +683,107 @@ export async function clearCart(userId: string) {
   return getCart(userId);
 }
 
-export async function previewOrder(userId: string, maxBudget?: number) {
+export async function validateAndComputeCoupon(
+  userId: string,
+  subtotal: number,
+  rawCode: string,
+  db: Pick<typeof prisma, 'coupon' | 'couponRedemption'> = prisma,
+) {
+  const code = rawCode.trim().toUpperCase();
+  if (!code) {
+    throw new CommerceError(400, 'coupon_invalid', 'Coupon code cannot be empty');
+  }
+
+  const coupon = await db.coupon.findUnique({ where: { code } });
+  if (!coupon || !coupon.isActive) {
+    throw new CommerceError(400, 'coupon_invalid', `Coupon "${code}" is invalid or inactive`);
+  }
+
+  const now = new Date();
+  if (now < coupon.validFrom || now > coupon.validUntil) {
+    throw new CommerceError(400, 'coupon_expired', `Coupon "${code}" has expired`);
+  }
+
+  if (subtotal < coupon.minOrder) {
+    throw new CommerceError(
+      400,
+      'coupon_min_order_not_met',
+      `Coupon "${code}" requires a minimum order of ₹${coupon.minOrder} (current subtotal: ₹${subtotal})`,
+      { minOrder: coupon.minOrder, subtotal },
+    );
+  }
+
+  const usedCount = await db.couponRedemption.count({
+    where: { couponId: coupon.id, userId },
+  });
+  if (usedCount >= coupon.perUserLimit) {
+    throw new CommerceError(
+      400,
+      'coupon_already_used',
+      `Coupon "${code}" has already been used up to its per-user limit (${coupon.perUserLimit})`,
+    );
+  }
+
+  let discountAmount =
+    coupon.type === 'percent'
+      ? Math.floor((subtotal * coupon.value) / 100)
+      : coupon.value;
+
+  if (coupon.maxDiscount !== null && coupon.maxDiscount !== undefined) {
+    discountAmount = Math.min(discountAmount, coupon.maxDiscount);
+  }
+  discountAmount = Math.max(0, Math.min(discountAmount, subtotal));
+
+  return {
+    coupon,
+    couponCode: coupon.code,
+    subtotalAmount: subtotal,
+    discountAmount,
+    finalTotal: subtotal - discountAmount,
+  };
+}
+
+export async function listApplicableCoupons(userId: string, subtotal: number) {
+  const now = new Date();
+  const coupons = await prisma.coupon.findMany({
+    where: {
+      isActive: true,
+      validFrom: { lte: now },
+      validUntil: { gte: now },
+      minOrder: { lte: subtotal },
+    },
+    orderBy: { value: 'desc' },
+  });
+
+  const applicable = [];
+  for (const c of coupons) {
+    const usedCount = await prisma.couponRedemption.count({
+      where: { couponId: c.id, userId },
+    });
+    if (usedCount >= c.perUserLimit) continue;
+    let estimatedDiscount =
+      c.type === 'percent' ? Math.floor((subtotal * c.value) / 100) : c.value;
+    if (c.maxDiscount !== null && c.maxDiscount !== undefined) {
+      estimatedDiscount = Math.min(estimatedDiscount, c.maxDiscount);
+    }
+    estimatedDiscount = Math.max(0, Math.min(estimatedDiscount, subtotal));
+    applicable.push({
+      code: c.code,
+      type: c.type,
+      value: c.value,
+      minOrder: c.minOrder,
+      maxDiscount: c.maxDiscount,
+      estimatedDiscount,
+    });
+  }
+  return applicable;
+}
+
+export async function previewOrder(
+  userId: string,
+  maxBudget?: number,
+  couponCode?: string,
+) {
   const user = await getUserProfile(userId);
   const cart = await getCart(userId);
   if (!cart.restaurant || cart.items.length === 0) {
@@ -695,6 +797,7 @@ export async function previewOrder(userId: string, maxBudget?: number) {
     );
   }
 
+  // Allergen and diet checks are completely unaffected by coupons.
   const violations = checkCartGuardrails(
     user,
     cart.items.map((i) => ({
@@ -714,6 +817,23 @@ export async function previewOrder(userId: string, maxBudget?: number) {
     });
   }
 
+  const subtotalAmount = cart.totalAmount;
+  let discountAmount = 0;
+  let appliedCouponCode: string | null = null;
+  let finalTotal = subtotalAmount;
+
+  if (couponCode && couponCode.trim()) {
+    const couponResult = await validateAndComputeCoupon(
+      userId,
+      subtotalAmount,
+      couponCode,
+    );
+    discountAmount = couponResult.discountAmount;
+    appliedCouponCode = couponResult.couponCode;
+    finalTotal = couponResult.finalTotal;
+  }
+
+  // Budget and the ₹2,000 high-value rule use finalTotal (the amount the user actually pays after discount).
   const hasExplicitBudget = typeof maxBudget === 'number' && maxBudget > 0;
   const hasProfileBudget =
     typeof user.defaultBudget === 'number' && user.defaultBudget > 0;
@@ -726,7 +846,7 @@ export async function previewOrder(userId: string, maxBudget?: number) {
           ? user.defaultBudget!
           : null;
 
-  if (effectiveLimit !== null && cart.totalAmount > effectiveLimit) {
+  if (effectiveLimit !== null && finalTotal > effectiveLimit) {
     const candidates = await prisma.dish.findMany({
       where: {
         restaurant_id: cart.restaurant.id,
@@ -742,9 +862,9 @@ export async function previewOrder(userId: string, maxBudget?: number) {
     throw new CommerceError(
       400,
       'budget_exceeded',
-      `Cart total ₹${cart.totalAmount} exceeds your budget limit of ₹${effectiveLimit}. Suggest cheaper swaps or ask the user.`,
+      `Cart total ₹${finalTotal} exceeds your budget limit of ₹${effectiveLimit}. Suggest cheaper swaps or ask the user.`,
       {
-        total: cart.totalAmount,
+        total: finalTotal,
         limit: effectiveLimit,
         cheapest_swaps: cheapestSwaps,
       },
@@ -754,10 +874,11 @@ export async function previewOrder(userId: string, maxBudget?: number) {
   const cartSnapshotHash = computeCartSnapshotHash(
     cart.restaurant_id,
     cart.items,
-    cart.totalAmount,
+    finalTotal,
+    appliedCouponCode,
   );
   const requiresHighValueConfirmation =
-    cart.totalAmount > HIGH_VALUE_ORDER_THRESHOLD;
+    finalTotal > HIGH_VALUE_ORDER_THRESHOLD;
   const expiresAt = new Date(Date.now() + 5 * 60_000);
 
   await invalidateConfirmations(userId);
@@ -766,7 +887,10 @@ export async function previewOrder(userId: string, maxBudget?: number) {
     data: {
       userId,
       cartSnapshotHash,
-      totalAmount: cart.totalAmount,
+      subtotalAmount,
+      discountAmount,
+      couponCode: appliedCouponCode,
+      totalAmount: finalTotal,
       requiresExtraConfirm: requiresHighValueConfirmation,
       extraConfirmed: false,
       used: false,
@@ -782,7 +906,10 @@ export async function previewOrder(userId: string, maxBudget?: number) {
       city: cart.restaurant.city,
     },
     items: cart.items,
-    totalAmount: cart.totalAmount,
+    subtotalAmount,
+    discountAmount,
+    coupon_code: appliedCouponCode,
+    totalAmount: finalTotal,
     estimatedEtaMinutes: cart.estimatedEtaMinutes,
     requiresExtraConfirm: requiresHighValueConfirmation,
     requires_high_value_confirmation: requiresHighValueConfirmation,
@@ -861,25 +988,42 @@ export async function placeOrder(
     });
   }
 
-  if (cart.totalAmount > HIGH_VALUE_ORDER_THRESHOLD && highValueConfirmed !== true) {
+  const subtotalAmount = cart.totalAmount;
+  let discountAmount = 0;
+  let finalTotal = subtotalAmount;
+  const appliedCouponCode = confirmation.couponCode ?? null;
+
+  if (appliedCouponCode) {
+    const couponCheck = await validateAndComputeCoupon(
+      userId,
+      subtotalAmount,
+      appliedCouponCode,
+    );
+    discountAmount = couponCheck.discountAmount;
+    finalTotal = couponCheck.finalTotal;
+  }
+
+  // ₹2,000 high-value confirmation check uses finalTotal (amount actually paid after discount).
+  if (finalTotal > HIGH_VALUE_ORDER_THRESHOLD && highValueConfirmed !== true) {
     throw new CommerceError(
       400,
       'confirmation_required_high_value',
-      `Order total (₹${cart.totalAmount}) exceeds ₹${HIGH_VALUE_ORDER_THRESHOLD}. Explicit high_value_confirmed=true is required after a separate confirmation.`,
-      { total: cart.totalAmount, threshold: HIGH_VALUE_ORDER_THRESHOLD },
+      `Order total (₹${finalTotal}) exceeds ₹${HIGH_VALUE_ORDER_THRESHOLD}. Explicit high_value_confirmed=true is required after a separate confirmation.`,
+      { total: finalTotal, threshold: HIGH_VALUE_ORDER_THRESHOLD },
     );
   }
 
   const currentHash = computeCartSnapshotHash(
     cart.restaurant_id,
     cart.items,
-    cart.totalAmount,
+    finalTotal,
+    appliedCouponCode,
   );
   if (currentHash !== confirmation.cartSnapshotHash) {
     throw new CommerceError(
       400,
       'confirmation_invalid',
-      'Your cart changed after preview_order; please preview the order again',
+      'Your cart or coupon changed after preview_order; please preview the order again',
     );
   }
 
@@ -896,11 +1040,26 @@ export async function placeOrder(
       );
     }
 
+    let validatedCouponId: string | null = null;
+    if (appliedCouponCode) {
+      // Re-validate coupon and per-user redemption limit inside the same transaction
+      const txCoupon = await validateAndComputeCoupon(
+        userId,
+        subtotalAmount,
+        appliedCouponCode,
+        tx,
+      );
+      validatedCouponId = txCoupon.coupon.id;
+    }
+
     const created = await tx.order.create({
       data: {
         userId,
         restaurant_id: cart.restaurant!.id,
-        totalAmount: cart.totalAmount,
+        subtotalAmount,
+        discountAmount,
+        couponCode: appliedCouponCode,
+        totalAmount: finalTotal,
         etaMinutes: cart.estimatedEtaMinutes,
         items: {
           create: cart.items.map((item) => ({
@@ -916,6 +1075,16 @@ export async function placeOrder(
         restaurant: true,
       },
     });
+
+    if (validatedCouponId) {
+      await tx.couponRedemption.create({
+        data: {
+          couponId: validatedCouponId,
+          userId,
+          orderId: created.id,
+        },
+      });
+    }
 
     await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
     await tx.cart.update({

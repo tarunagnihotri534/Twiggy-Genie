@@ -21,6 +21,8 @@ import {
   cancelOrder,
   getUsualOrders,
   reorderFromPast,
+  validateAndComputeCoupon,
+  listApplicableCoupons,
 } from '../services/commerce';
 import { getSuggestions } from '../services/suggestions';
 import { signStreamToken, verifyStreamToken } from '../lib/jwt';
@@ -256,8 +258,43 @@ commerceRouter.post('/orders/preview', async (req: AuthenticatedRequest, res) =>
       typeof req.body?.max_budget === 'number' && req.body.max_budget > 0
         ? req.body.max_budget
         : undefined;
-    const preview = await previewOrder(req.userId!, maxBudget);
+    const couponCode =
+      typeof req.body?.coupon_code === 'string' && req.body.coupon_code.trim()
+        ? req.body.coupon_code.trim()
+        : undefined;
+    const preview = await previewOrder(req.userId!, maxBudget, couponCode);
     res.json({ preview });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+commerceRouter.post('/coupons/validate', async (req: AuthenticatedRequest, res) => {
+  try {
+    const couponCode =
+      typeof req.body?.coupon_code === 'string' ? req.body.coupon_code : '';
+    const cart = await getCart(req.userId!);
+    const result = await validateAndComputeCoupon(
+      req.userId!,
+      cart.totalAmount,
+      couponCode,
+    );
+    res.json({
+      coupon_code: result.couponCode,
+      subtotalAmount: result.subtotalAmount,
+      discountAmount: result.discountAmount,
+      totalAmount: result.finalTotal,
+    });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+commerceRouter.get('/coupons/applicable', async (req: AuthenticatedRequest, res) => {
+  try {
+    const cart = await getCart(req.userId!);
+    const coupons = await listApplicableCoupons(req.userId!, cart.totalAmount);
+    res.json({ coupons });
   } catch (err) {
     handleError(res, err);
   }

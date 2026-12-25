@@ -205,9 +205,23 @@ export function OrderPreviewCard({
         ))}
       </div>
 
+      {(preview.discountAmount ?? 0) > 0 && (
+        <div className="mt-2 flex items-center justify-between text-xs text-emerald-400">
+          <span>Coupon ({preview.coupon_code})</span>
+          <span className="font-mono">-₹{preview.discountAmount}</span>
+        </div>
+      )}
+
       <div className="mt-2.5 flex items-center justify-between text-sm font-bold text-[var(--fg)]">
         <span>Total</span>
-        <span className="font-mono">₹{preview.totalAmount}</span>
+        <span className="font-mono">
+          {(preview.discountAmount ?? 0) > 0 && (
+            <span className="mr-1.5 text-xs font-normal text-[var(--fg-muted)] line-through">
+              ₹{preview.subtotalAmount}
+            </span>
+          )}
+          ₹{preview.totalAmount}
+        </span>
       </div>
 
       <div className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)]">

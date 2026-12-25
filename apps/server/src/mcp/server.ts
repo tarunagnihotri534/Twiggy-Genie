@@ -98,6 +98,9 @@ const OrderOutput = z.object({
   userId: z.string(),
   restaurant_id: z.string(),
   totalAmount: z.number(),
+  subtotalAmount: z.number().nullable().optional(),
+  discountAmount: z.number().optional(),
+  couponCode: z.string().nullable().optional(),
   etaMinutes: z.number(),
   cancelled: z.boolean(),
   status: z.string(),
@@ -339,6 +342,11 @@ export function createMcpServerForUser(userId: string): McpServer {
           .max(50000)
           .optional()
           .describe('Optional budget cap in rupees (also checks user defaultBudget)'),
+        coupon_code: z
+          .string()
+          .max(32)
+          .optional()
+          .describe('Optional coupon code to validate and apply to this preview'),
       },
       outputSchema: {
         confirmation_id: z.string(),
@@ -348,6 +356,9 @@ export function createMcpServerForUser(userId: string): McpServer {
           city: z.string(),
         }),
         items: z.array(CartItemOutput),
+        subtotalAmount: z.number().optional(),
+        discountAmount: z.number().optional(),
+        coupon_code: z.string().nullable().optional(),
         totalAmount: z.number(),
         estimatedEtaMinutes: z.number(),
         requiresExtraConfirm: z.boolean(),
@@ -355,8 +366,10 @@ export function createMcpServerForUser(userId: string): McpServer {
         expiresAt: z.string(),
       },
     },
-    async ({ max_budget }) =>
-      runLoggedTool('preview_order', userId, () => previewOrder(userId, max_budget)),
+    async ({ max_budget, coupon_code }) =>
+      runLoggedTool('preview_order', userId, () =>
+        previewOrder(userId, max_budget, coupon_code),
+      ),
   );
 
   server.registerTool(

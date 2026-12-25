@@ -37,6 +37,73 @@ async function main() {
     });
   }
 
+  const sampleCoupons = [
+    {
+      code: 'WELCOME50',
+      type: 'flat',
+      value: 50,
+      minOrder: 250,
+      maxDiscount: 50,
+      validFrom: new Date('2025-01-01T00:00:00Z'),
+      validUntil: new Date('2030-01-01T00:00:00Z'),
+      isActive: true,
+      perUserLimit: 1,
+    },
+    {
+      code: 'SAVE10',
+      type: 'percent',
+      value: 10,
+      minOrder: 400,
+      maxDiscount: 100,
+      validFrom: new Date('2025-01-01T00:00:00Z'),
+      validUntil: new Date('2030-01-01T00:00:00Z'),
+      isActive: true,
+      perUserLimit: 2,
+    },
+    {
+      code: 'FEAST150',
+      type: 'flat',
+      value: 150,
+      minOrder: 800,
+      maxDiscount: 150,
+      validFrom: new Date('2025-01-01T00:00:00Z'),
+      validUntil: new Date('2030-01-01T00:00:00Z'),
+      isActive: true,
+      perUserLimit: 1,
+    },
+    {
+      code: 'PARTY20',
+      type: 'percent',
+      value: 20,
+      minOrder: 1200,
+      maxDiscount: 300,
+      validFrom: new Date('2025-01-01T00:00:00Z'),
+      validUntil: new Date('2030-01-01T00:00:00Z'),
+      isActive: true,
+      perUserLimit: 1,
+    },
+    {
+      code: 'EXPIRED25',
+      type: 'flat',
+      value: 25,
+      minOrder: 100,
+      maxDiscount: 25,
+      validFrom: new Date('2024-01-01T00:00:00Z'),
+      validUntil: new Date('2025-01-02T00:00:00Z'),
+      isActive: true,
+      perUserLimit: 1,
+    },
+  ];
+
+  console.log(`Seeding ${sampleCoupons.length} sample coupons...`);
+  for (const coupon of sampleCoupons) {
+    await prisma.coupon.upsert({
+      where: { code: coupon.code },
+      update: coupon,
+      create: coupon,
+    });
+  }
+
   invalidateCatalogueCache();
   console.log('Seed complete.');
 }

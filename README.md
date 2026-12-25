@@ -58,6 +58,7 @@ Twiggy Genie pairs a seeded 120-restaurant, 3,000-dish Postgres database with a 
 | **G2: Preference Memory** | `get_usual_orders` & `reorder_from_past` + `"Your usual"` UI card | **Done** | Returns up to 3 frequent/recent non-cancelled orders; `reorder_from_past` re-checks all guardrails & never places orders. |
 | **G3: Live SSE Tracking** | `GET /api/orders/:id/stream` (short-lived token) + live chat stepper | **Done** | Timestamp-driven SSE with 15s heartbeats, `X-Accel-Buffering: no`, auto-reconnect, and 5s polling fallback. |
 | **What Genie Hid For You** | `hidden_summary` on `search_restaurants` & `get_menu` + expandable UI chip | **Done** | Read-only counts and up to 5 dish name examples per reason (`allergen`, `diet`, `over_budget`, `restaurant_closed`, `too_slow`). |
+| **Browse, Steppers, Coupons & Orders** | Browse Restaurants view, 1–20 steppers, server-enforced coupons, Active/Past Orders panel | **Done** | Uses `search_restaurants` & `get_menu`; `WELCOME50`/`SAVE10`/`FEAST150`/`PARTY20` validated in code; budget & ₹2,000 gate use post-discount total. |
 
 ---
 
@@ -155,7 +156,7 @@ Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the tok
 | `get_menu` | Fetch a restaurant's menu with profile `blocked_reason` flags | `restaurant_id`, `veg_type?`, `jain_friendly?`, `maxPrice?`, `maxSpice?` | `restaurant` (`description_untrusted`), `dishes[]` (`blocked_reason`, `estimated_eta_minutes`) | `RESTAURANT_NOT_FOUND`, `database_unavailable` |
 | `add_to_cart` | Add a dish to the user's cart after guardrail checks | `dish_id`, `quantity` (`1..20`) | `cart` (`items[]`, `totalAmount`, `estimatedEtaMinutes`) | `DISH_NOT_FOUND`, `restaurant_closed`, `allergen_blocked`, `diet_violation`, `different_restaurant_cart` |
 | `view_cart` | View current cart items, total, and ETA | `{}` | `cart` | `USER_NOT_FOUND`, `database_unavailable` |
-| `preview_order` | Validate cart + budget and create a 5-min `confirmation_id` | `max_budget?` | `confirmation_id`, `items[]`, `totalAmount`, `estimatedEtaMinutes`, `requires_high_value_confirmation`, `expiresAt` | `empty_cart`, `restaurant_closed`, `allergen_blocked`, `diet_violation`, `budget_exceeded` (includes `cheapest_swaps`) |
+| `preview_order` | Validate cart + budget and create a 5-min `confirmation_id` | `max_budget?`, `coupon_code?` | `confirmation_id`, `items[]`, `subtotalAmount`, `discountAmount`, `coupon_code`, `totalAmount`, `estimatedEtaMinutes`, `requires_high_value_confirmation`, `expiresAt` | `empty_cart`, `restaurant_closed`, `allergen_blocked`, `diet_violation`, `budget_exceeded`, `coupon_invalid`, `coupon_expired`, `coupon_min_order_not_met`, `coupon_already_used` |
 | `place_order` | Atomically claim confirmation and create an order | `confirmation_id`, `high_value_confirmed?` | `order` (`id`, `status: "PLACED"`, `items[]`, `totalAmount`, `etaMinutes`) | `confirmation_invalid`, `confirmation_expired`, `confirmation_required_high_value`, `empty_cart`, `restaurant_closed`, `allergen_blocked`, `diet_violation` |
 | `track_order` | Get live elapsed-time status for user's order | `order_id` | `order` (`status`, `placedAt`, `etaMinutes`) | `ORDER_NOT_FOUND`, `database_unavailable` |
 | `cancel_order` | Cancel an order before `OUT_FOR_DELIVERY` | `order_id` | `order` (`status: "CANCELLED"`) | `ORDER_NOT_FOUND`, `ALREADY_CANCELLED`, `CANNOT_CANCEL` |
