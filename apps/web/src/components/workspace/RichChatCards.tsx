@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   Plus,
+  Minus,
   Flame,
   Star,
   Clock,
@@ -37,14 +38,19 @@ export interface DishCardItem {
 export function DishSuggestionGrid({
   restaurantName,
   dishes,
+  cartItems = [],
   onAddDish,
+  onUpdateQty,
 }: {
   restaurantName: string;
   dishes: DishCardItem[];
+  cartItems?: Array<{ dish_id: string; quantity: number }>;
   onAddDish: (dishId: string, dishName: string) => Promise<void>;
+  onUpdateQty?: (dishId: string, quantity: number) => void;
 }) {
   const [addingId, setAddingId] = useState<string | null>(null);
   const visible = dishes.slice(0, 6);
+  const qtyById = new Map(cartItems.map((i) => [i.dish_id, i.quantity]));
 
   if (visible.length === 0) return null;
 
@@ -52,6 +58,7 @@ export function DishSuggestionGrid({
     <div className="my-2 grid gap-2 sm:grid-cols-2">
       {visible.map((d) => {
         const blocked = Boolean(d.blocked_reason);
+        const qty = qtyById.get(d.id) ?? 0;
         return (
           <div
             key={d.id}
@@ -116,6 +123,29 @@ export function DishSuggestionGrid({
                 <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-2 py-1 text-[10px] text-red-300">
                   <ShieldAlert className="h-3 w-3 shrink-0" />
                   <span>Blocked for you: {d.blocked_reason?.split(':')[1]?.trim() ?? d.blocked_reason}</span>
+                </div>
+              ) : qty > 0 && onUpdateQty ? (
+                <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateQty(d.id, qty - 1)}
+                    aria-label={`Decrease ${d.name} quantity`}
+                    className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
+                  >
+                    <Minus className="h-3 w-3" />
+                  </button>
+                  <span className="min-w-[20px] text-center text-xs font-semibold text-[var(--fg)]">
+                    {qty}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={qty >= 20}
+                    onClick={() => onUpdateQty(d.id, Math.min(20, qty + 1))}
+                    aria-label={`Increase ${d.name} quantity`}
+                    className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)] disabled:opacity-30"
+                  >
+                    <Plus className="h-3 w-3" />
+                  </button>
                 </div>
               ) : (
                 <button

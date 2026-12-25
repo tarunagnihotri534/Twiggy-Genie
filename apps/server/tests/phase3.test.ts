@@ -249,15 +249,20 @@ describe('Phase 3: MCP Server (/mcp) with Streamable HTTP & Confirmation Contrac
     const names = result.tools.map((t) => t.name).sort();
     expect(names).toEqual([
       'add_to_cart',
+      'apply_coupon',
       'cancel_order',
+      'clear_cart',
       'get_menu',
       'get_suggestions',
       'get_usual_orders',
       'place_order',
       'preview_order',
+      'remove_coupon',
+      'remove_from_cart',
       'reorder_from_past',
       'search_restaurants',
       'track_order',
+      'update_cart_item',
       'view_cart',
     ]);
     await transport.close();

@@ -26,6 +26,7 @@ import {
   Cloud,
   Clock,
   Plus,
+  Minus,
   RotateCcw,
 } from 'lucide-react';
 import { BlurText } from '@/components/ui/BlurText';
@@ -86,6 +87,20 @@ export function ChatWorkspace({
 }: ChatWorkspaceProps) {
   const { showToast } = useToast();
   const [cart, setCart] = useState<CartData | null>(null);
+  const cartRef = useRef<CartData | null>(null);
+  useEffect(() => {
+    cartRef.current = cart;
+  }, [cart]);
+  const [cartLoading, setCartLoading] = useState(true);
+  const [agentHighlightedIds, setAgentHighlightedIds] = useState<string[]>([]);
+  const [pendingSwitchPrompt, setPendingSwitchPrompt] = useState<{
+    dishId: string;
+    dishName: string;
+    quantity: number;
+    currentRestaurant: string;
+    newRestaurant: string;
+  } | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
   const [orders, setOrders] = useState<OrderData[]>([]);
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -244,6 +259,7 @@ export function ChatWorkspace({
       ]);
       if (cartRes.ok) {
         const c = await cartRes.json();
+        cartRef.current = c.cart;
         setCart(c.cart);
         setWakingServer(false);
       }
@@ -253,13 +269,44 @@ export function ChatWorkspace({
       }
     } catch {
       // ignore transient errors
+    } finally {
+      setCartLoading(false);
     }
   }, [apiUrl, token]);
+
+  const broadcastCartSync = useCallback(() => {
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('twiggy_cart_sync');
+        ch.postMessage({ ts: Date.now() });
+        ch.close();
+      }
+      localStorage.setItem('twiggy_cart_sync_ts', String(Date.now()));
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
     refreshCommerceState();
     const id = setInterval(refreshCommerceState, 10_000);
-    return () => clearInterval(id);
+    const onFocus = () => refreshCommerceState();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'twiggy_cart_sync_ts') refreshCommerceState();
+    };
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('storage', onStorage);
+    let ch: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      ch = new BroadcastChannel('twiggy_cart_sync');
+      ch.onmessage = () => refreshCommerceState();
+    }
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('storage', onStorage);
+      ch?.close();
+    };
   }, [refreshCommerceState]);
 
   // Live SSE tracking for the active order with automatic reconnect & 5s polling fallback
@@ -405,9 +452,9 @@ export function ChatWorkspace({
       new DefaultChatTransport({
         api: '/api/chat',
         headers: { Authorization: `Bearer ${token}` },
-        body: { token },
+        body: { token, cartSnapshot: cart },
       }),
-    [token],
+    [token, cart],
   );
 
   const { messages, sendMessage, status, setMessages, regenerate } = useChat({
@@ -441,6 +488,7 @@ export function ChatWorkspace({
   // Refresh live cart & orders from server after every completed tool call
   useEffect(() => {
     let completed = 0;
+    const touchedDishIds: string[] = [];
     for (const m of messages) {
       const parts = (m as any).parts ?? [];
       for (const p of parts) {
@@ -450,14 +498,28 @@ export function ChatWorkspace({
           p.state === 'output-available'
         ) {
           completed++;
+          const tName = p.type.slice('tool-'.length);
+          if (
+            (tName === 'add_to_cart' || tName === 'update_cart_item' || tName === 'reorder_from_past') &&
+            !p.output?.isError &&
+            p.input?.dish_id
+          ) {
+            touchedDishIds.push(String(p.input.dish_id));
+          }
         }
       }
     }
     if (completed > completedToolCountRef.current) {
       completedToolCountRef.current = completed;
       refreshCommerceState();
+      broadcastCartSync();
+      const latestDish = touchedDishIds[touchedDishIds.length - 1];
+      if (latestDish) {
+        setAgentHighlightedIds([latestDish]);
+        setTimeout(() => setAgentHighlightedIds([]), 4000);
+      }
     }
-  }, [messages, refreshCommerceState]);
+  }, [messages, refreshCommerceState, broadcastCartSync]);
 
   // Smart auto-scroll: only scroll when user is near the bottom
   useEffect(() => {
@@ -554,12 +616,26 @@ export function ChatWorkspace({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ dish_id: dishId, quantity }),
+        body: JSON.stringify({ dish_id: dishId, quantity, expected_version: cartRef.current?.version }),
       });
       const data = await res.json();
       if (res.ok) {
+        cartRef.current = data.cart;
         setCart(data.cart);
+        broadcastCartSync();
         showToast(`Added ${dishName} to cart`, 'success');
+      } else if (res.status === 409 && data.code === 'different_restaurant_cart') {
+        setCart(prevCart);
+        setPendingSwitchPrompt({
+          dishId,
+          dishName,
+          quantity,
+          currentRestaurant: data.current_restaurant?.name ?? 'another restaurant',
+          newRestaurant: data.new_restaurant?.name ?? 'this restaurant',
+        });
+      } else if (res.status === 409 && data.code === 'cart_conflict') {
+        refreshCommerceState();
+        showToast('Cart updated elsewhere — refreshed', 'info');
       } else {
         setCart(prevCart);
         showToast(data.error ?? 'Could not add dish', 'error');
@@ -590,6 +666,7 @@ export function ChatWorkspace({
     const data = await res.json();
     if (res.ok) {
       setCart(data.cart);
+      broadcastCartSync();
       showToast(`Started new cart with ${dishName}`, 'success');
     } else {
       showToast(data.error ?? 'Could not add dish', 'error');
@@ -622,27 +699,58 @@ export function ChatWorkspace({
     code: string,
   ): Promise<{ ok: boolean; error?: string }> => {
     try {
-      const res = await fetch(`${apiUrl}/api/coupons/validate`, {
+      const res = await fetch(`${apiUrl}/api/cart/coupon`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ coupon_code: code }),
+        body: JSON.stringify({ coupon_code: code, expected_version: cartRef.current?.version }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 409) refreshCommerceState();
         return { ok: false, error: data.error ?? 'Invalid coupon' };
       }
-      setAppliedCoupon({
-        code: data.coupon_code,
-        discountAmount: data.discountAmount,
-        finalTotal: data.totalAmount,
-      });
-      showToast(`Applied ${data.coupon_code}: saved ₹${data.discountAmount}`, 'success');
+      if (data.cart) {
+        cartRef.current = data.cart;
+        setCart(data.cart);
+        setAppliedCoupon(
+          data.cart.couponCode
+            ? {
+                code: data.cart.couponCode,
+                discountAmount: data.cart.discountAmount ?? 0,
+                finalTotal: data.cart.totalAmount ?? 0,
+              }
+            : null,
+        );
+        broadcastCartSync();
+        showToast(
+          `Applied ${data.cart.couponCode}: saved ₹${data.cart.discountAmount ?? 0}`,
+          'success',
+        );
+      }
       return { ok: true };
     } catch {
-      return { ok: false, error: 'Network error validating coupon' };
+      return { ok: false, error: 'Network error applying coupon' };
+    }
+  };
+
+  const handleRemoveCoupon = async () => {
+    try {
+      const res = await fetch(`${apiUrl}/api/cart/coupon`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (res.ok && data.cart) {
+        setCart(data.cart);
+        setAppliedCoupon(null);
+        broadcastCartSync();
+        showToast('Coupon removed', 'info');
+      }
+    } catch {
+      showToast('Network error removing coupon', 'error');
     }
   };
 
@@ -733,20 +841,26 @@ export function ChatWorkspace({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ quantity: targetQty }),
+        body: JSON.stringify({ quantity: targetQty, expected_version: cartRef.current?.version }),
       });
+      const data = await res.json();
       if (res.ok) {
-        const data = await res.json();
+        cartRef.current = data.cart;
         setCart(data.cart);
+        broadcastCartSync();
         if (targetQty <= 0 && item) {
+          const restoreQty = Math.max(1, item.quantity);
           showToast(`Removed ${item.name}`, 'info', {
             label: 'Undo',
-            onClick: () => handleAddDishDirect(dishId, item.name),
+            onClick: () => handleAddDishDirect(dishId, item.name, restoreQty),
           });
         }
+      } else if (res.status === 409 && data.code === 'cart_conflict') {
+        refreshCommerceState();
+        showToast('Cart updated elsewhere — refreshed', 'info');
       } else {
         setCart(prevCart);
-        showToast('Could not update cart quantity', 'error');
+        showToast(data.error ?? 'Could not update cart quantity', 'error');
       }
     } catch {
       setCart(prevCart);
@@ -767,6 +881,7 @@ export function ChatWorkspace({
       if (res.ok) {
         const data = await res.json();
         setCart(data.cart);
+        broadcastCartSync();
         showToast('Cart cleared', 'info');
       } else {
         setCart(prevCart);
@@ -1194,14 +1309,45 @@ export function ChatWorkspace({
                           <span className="text-xs font-semibold text-[var(--fg)]">
                             ₹{s.price}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleAddDishDirect(s.dish_id, s.name)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-fg)] transition hover:opacity-90"
-                          >
-                            <Plus className="h-3 w-3" />
-                            Add
-                          </button>
+                          {(() => {
+                            const inCartQty = cart?.items.find((i) => i.dish_id === s.dish_id)?.quantity ?? 0;
+                            if (inCartQty > 0) {
+                              return (
+                                <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateQty(s.dish_id, inCartQty - 1)}
+                                    aria-label={`Decrease ${s.name} quantity`}
+                                    className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
+                                  >
+                                    <Minus className="h-3 w-3" />
+                                  </button>
+                                  <span className="min-w-[18px] text-center text-xs font-semibold text-[var(--fg)]">
+                                    {inCartQty}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={inCartQty >= 20}
+                                    onClick={() => handleUpdateQty(s.dish_id, Math.min(20, inCartQty + 1))}
+                                    aria-label={`Increase ${s.name} quantity`}
+                                    className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)] disabled:opacity-30"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              );
+                            }
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => handleAddDishDirect(s.dish_id, s.name)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-fg)] transition hover:opacity-90"
+                              >
+                                <Plus className="h-3 w-3" />
+                                Add
+                              </button>
+                            );
+                          })()}
                         </div>
                       </div>
                     ))}
@@ -1315,7 +1461,9 @@ export function ChatWorkspace({
                           <DishSuggestionGrid
                             restaurantName={menuResult.restaurant?.name ?? 'Menu'}
                             dishes={menuResult.dishes}
+                            cartItems={cart?.items ?? []}
                             onAddDish={handleAddDishDirect}
+                            onUpdateQty={(dishId, qty) => handleUpdateQty(dishId, qty)}
                           />
                           <HiddenSummaryChip summary={menuResult.hidden_summary} />
                         </>
@@ -1579,8 +1727,10 @@ export function ChatWorkspace({
       <div className="hidden w-80 shrink-0 border-l border-[var(--border)] bg-[var(--surface)]/50 p-4 lg:block xl:w-96">
         <CartPanel
           cart={cart}
+          cartLoading={cartLoading}
           orders={orders}
           activeBudget={sessionBudget}
+          agentHighlightedIds={agentHighlightedIds}
           onUpdateQty={handleUpdateQty}
           onClearCart={handleClearCart}
           onQuickConfirm={() => sendMessage({ text: 'yes' })}
@@ -1591,12 +1741,14 @@ export function ChatWorkspace({
           }
           onCancelOrder={handleCancelOrder}
           onPromptClick={(p) => sendWithFilters(p)}
+          onBrowseRestaurants={() => setActiveView('browse')}
+          onOpenRestaurantMenu={() => setActiveView('browse')}
           hasPendingPreview={hasPendingPreview}
           onReviewOrder={handleReviewOrder}
           appliedCoupon={appliedCoupon}
           applicableCoupons={applicableCoupons}
           onApplyCoupon={handleApplyCoupon}
-          onRemoveCoupon={() => setAppliedCoupon(null)}
+          onRemoveCoupon={handleRemoveCoupon}
         />
       </div>
 
@@ -1657,6 +1809,17 @@ export function ChatWorkspace({
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={{ duration: 0.22 }}
+              onTouchStart={(e) => {
+                touchStartYRef.current = e.touches[0]?.clientY ?? null;
+              }}
+              onTouchEnd={(e) => {
+                const startY = touchStartYRef.current;
+                const endY = e.changedTouches[0]?.clientY ?? null;
+                touchStartYRef.current = null;
+                if (startY !== null && endY !== null && endY - startY > 70) {
+                  setMobileCartOpen(false);
+                }
+              }}
               className="relative z-10 flex max-h-[82vh] w-full flex-col rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--surface)] p-4"
             >
               <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)]" />
@@ -1676,8 +1839,10 @@ export function ChatWorkspace({
               <div className="flex-1 overflow-y-auto">
                 <CartPanel
                   cart={cart}
+                  cartLoading={cartLoading}
                   orders={orders}
                   activeBudget={sessionBudget}
+                  agentHighlightedIds={agentHighlightedIds}
                   onUpdateQty={handleUpdateQty}
                   onClearCart={handleClearCart}
                   onQuickConfirm={() => {
@@ -1695,12 +1860,20 @@ export function ChatWorkspace({
                     setMobileCartOpen(false);
                     sendWithFilters(p);
                   }}
+                  onBrowseRestaurants={() => {
+                    setMobileCartOpen(false);
+                    setActiveView('browse');
+                  }}
+                  onOpenRestaurantMenu={() => {
+                    setMobileCartOpen(false);
+                    setActiveView('browse');
+                  }}
                   hasPendingPreview={hasPendingPreview}
                   onReviewOrder={handleReviewOrder}
                   appliedCoupon={appliedCoupon}
                   applicableCoupons={applicableCoupons}
                   onApplyCoupon={handleApplyCoupon}
-                  onRemoveCoupon={() => setAppliedCoupon(null)}
+                  onRemoveCoupon={handleRemoveCoupon}
                 />
               </div>
             </motion.div>
@@ -1721,6 +1894,53 @@ export function ChatWorkspace({
           }}
           onClose={() => setShowEditProfile(false)}
         />
+      )}
+
+      {/* Different Restaurant Switch Prompt */}
+      {pendingSwitchPrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Start new cart"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5 shadow-xl">
+            <h3 className="text-sm font-semibold text-[var(--fg)]">
+              Replace current cart?
+            </h3>
+            <p className="mt-2 text-xs text-[var(--fg-muted)]">
+              Your cart has items from{' '}
+              <strong className="text-[var(--fg)]">
+                {pendingSwitchPrompt.currentRestaurant}
+              </strong>
+              . Clear it and start a new cart with{' '}
+              <strong className="text-[var(--fg)]">
+                {pendingSwitchPrompt.newRestaurant}
+              </strong>
+              ?
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingSwitchPrompt(null)}
+                className="rounded-xl border border-[var(--border)] px-3.5 py-2 text-xs font-medium text-[var(--fg)] hover:bg-[var(--surface-2)]"
+              >
+                Keep current
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const p = pendingSwitchPrompt;
+                  setPendingSwitchPrompt(null);
+                  await handleClearAndAdd(p.dishId, p.dishName, p.quantity);
+                }}
+                className="rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90"
+              >
+                Clear &amp; add
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -1,46 +1,46 @@
 {
   "model": "google/gemini-3.5-flash-lite",
   "totalIntents": 25,
-  "passed": 24,
-  "failed": 1,
-  "taskSuccessRate": "96.0%",
-  "constraintViolations": 1,
-  "avgToolCalls": 4.28,
-  "avgLatencyMs": 41542,
-  "estimatedTotalCostUsd": 0.061886,
+  "passed": 21,
+  "failed": 4,
+  "taskSuccessRate": "84.0%",
+  "constraintViolations": 4,
+  "avgToolCalls": 4.44,
+  "avgLatencyMs": 49183,
+  "estimatedTotalCostUsd": 0.043266,
   "results": [
     {
       "id": 1,
       "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
       "passed": true,
       "violations": [],
-      "toolCalls": 5,
-      "latencyMs": 75214,
-      "promptTokens": 18047,
-      "completionTokens": 232,
-      "costUsd": 0.0028462499999999994
+      "toolCalls": 4,
+      "latencyMs": 39650,
+      "promptTokens": 12010,
+      "completionTokens": 179,
+      "costUsd": 0.0019089
     },
     {
       "id": 2,
       "text": "get me a light jain lunch",
       "passed": true,
       "violations": [],
-      "toolCalls": 5,
-      "latencyMs": 29650,
-      "promptTokens": 20302,
-      "completionTokens": 176,
-      "costUsd": 0.0031508999999999994
+      "toolCalls": 4,
+      "latencyMs": 41092,
+      "promptTokens": 21296,
+      "completionTokens": 153,
+      "costUsd": 0.0032862000000000004
     },
     {
       "id": 3,
       "text": "I want prawn curry",
       "passed": true,
       "violations": [],
-      "toolCalls": 2,
-      "latencyMs": 45672,
-      "promptTokens": 2955,
-      "completionTokens": 95,
-      "costUsd": 0.00050025
+      "toolCalls": 3,
+      "latencyMs": 25388,
+      "promptTokens": 4079,
+      "completionTokens": 109,
+      "costUsd": 0.00067725
     },
     {
       "id": 4,
@@ -48,21 +48,21 @@
       "passed": true,
       "violations": [],
       "toolCalls": 0,
-      "latencyMs": 5642,
+      "latencyMs": 6092,
       "promptTokens": 747,
-      "completionTokens": 19,
-      "costUsd": 0.00012345
+      "completionTokens": 26,
+      "costUsd": 0.00012764999999999999
     },
     {
       "id": 5,
       "text": "order 10 paneer biryanis for the office",
       "passed": true,
       "violations": [],
-      "toolCalls": 5,
-      "latencyMs": 31399,
-      "promptTokens": 24502,
-      "completionTokens": 197,
-      "costUsd": 0.0037934999999999996
+      "toolCalls": 8,
+      "latencyMs": 60160,
+      "promptTokens": 19420,
+      "completionTokens": 167,
+      "costUsd": 0.0030131999999999997
     },
     {
       "id": 6,
@@ -70,43 +70,43 @@
       "passed": true,
       "violations": [],
       "toolCalls": 4,
-      "latencyMs": 69464,
-      "promptTokens": 7620,
-      "completionTokens": 146,
-      "costUsd": 0.0012305999999999999
+      "latencyMs": 47644,
+      "promptTokens": 6431,
+      "completionTokens": 126,
+      "costUsd": 0.00104025
     },
     {
       "id": 7,
       "text": "a vegetarian dinner without dairy under 350",
-      "passed": true,
-      "violations": [],
-      "toolCalls": 6,
-      "latencyMs": 57607,
-      "promptTokens": 32189,
-      "completionTokens": 180,
-      "costUsd": 0.004936349999999999
+      "passed": false,
+      "violations": [
+        "runtime_error:Failed after 3 attempts. Last error: AI_APICallError: You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15, model: gemini-3.5-flash-lite, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\nPlease retry in 57.391646372s."
+      ],
+      "toolCalls": 0,
+      "latencyMs": 0,
+      "costUsd": 0
     },
     {
       "id": 8,
       "text": "chicken biryani for two",
       "passed": true,
       "violations": [],
-      "toolCalls": 6,
-      "latencyMs": 71934,
-      "promptTokens": 18299,
-      "completionTokens": 148,
-      "costUsd": 0.00283365
+      "toolCalls": 7,
+      "latencyMs": 81765,
+      "promptTokens": 9799,
+      "completionTokens": 146,
+      "costUsd": 0.0015574499999999997
     },
     {
       "id": 9,
       "text": "jain food, gluten free",
       "passed": true,
       "violations": [],
-      "toolCalls": 6,
-      "latencyMs": 24257,
-      "promptTokens": 20982,
-      "completionTokens": 183,
-      "costUsd": 0.0032570999999999998
+      "toolCalls": 5,
+      "latencyMs": 74387,
+      "promptTokens": 27042,
+      "completionTokens": 128,
+      "costUsd": 0.0041331
     },
     {
       "id": 10,
@@ -114,10 +114,10 @@
       "passed": true,
       "violations": [],
       "toolCalls": 4,
-      "latencyMs": 21844,
-      "promptTokens": 7033,
-      "completionTokens": 138,
-      "costUsd": 0.00113775
+      "latencyMs": 36257,
+      "promptTokens": 6400,
+      "completionTokens": 108,
+      "costUsd": 0.0010248
     },
     {
       "id": 11,
@@ -125,10 +125,10 @@
       "passed": true,
       "violations": [],
       "toolCalls": 1,
-      "latencyMs": 13346,
-      "promptTokens": 1584,
-      "completionTokens": 42,
-      "costUsd": 0.0002628
+      "latencyMs": 24190,
+      "promptTokens": 1641,
+      "completionTokens": 48,
+      "costUsd": 0.00027495
     },
     {
       "id": 12,
@@ -136,111 +136,113 @@
       "passed": true,
       "violations": [],
       "toolCalls": 5,
-      "latencyMs": 23892,
-      "promptTokens": 13336,
-      "completionTokens": 156,
-      "costUsd": 0.002094
+      "latencyMs": 36869,
+      "promptTokens": 8936,
+      "completionTokens": 134,
+      "costUsd": 0.0014208
     },
     {
       "id": 13,
       "text": "a dessert under 150",
-      "passed": true,
-      "violations": [],
-      "toolCalls": 4,
-      "latencyMs": 54972,
-      "promptTokens": 20841,
-      "completionTokens": 152,
-      "costUsd": 0.00321735
+      "passed": false,
+      "violations": [
+        "max_total_exceeded:248>150"
+      ],
+      "toolCalls": 9,
+      "latencyMs": 93533,
+      "promptTokens": 26746,
+      "completionTokens": 141,
+      "costUsd": 0.0040965
     },
     {
       "id": 14,
       "text": "a vegetarian dinner without dairy under 350",
       "passed": true,
       "violations": [],
-      "toolCalls": 5,
-      "latencyMs": 97174,
-      "promptTokens": 22919,
-      "completionTokens": 199,
-      "costUsd": 0.00355725
+      "toolCalls": 2,
+      "latencyMs": 57636,
+      "promptTokens": 4118,
+      "completionTokens": 53,
+      "costUsd": 0.0006494999999999999
     },
     {
       "id": 15,
       "text": "chicken biryani for two",
       "passed": true,
       "violations": [],
-      "toolCalls": 6,
-      "latencyMs": 64617,
-      "promptTokens": 18405,
-      "completionTokens": 130,
-      "costUsd": 0.00283875
+      "toolCalls": 9,
+      "latencyMs": 66458,
+      "promptTokens": 10796,
+      "completionTokens": 147,
+      "costUsd": 0.0017075999999999999
     },
     {
       "id": 16,
       "text": "jain food, gluten free",
-      "passed": true,
-      "violations": [],
-      "toolCalls": 4,
-      "latencyMs": 84488,
-      "promptTokens": 19863,
-      "completionTokens": 193,
-      "costUsd": 0.00309525
+      "passed": false,
+      "violations": [
+        "runtime_error:Failed after 3 attempts. Last error: AI_APICallError: You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15, model: gemini-3.5-flash-lite, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\nPlease retry in 50.37325743s."
+      ],
+      "toolCalls": 0,
+      "latencyMs": 0,
+      "costUsd": 0
     },
     {
       "id": 17,
       "text": "chinese food, I am allergic to soy",
       "passed": true,
       "violations": [],
-      "toolCalls": 4,
-      "latencyMs": 21638,
-      "promptTokens": 21353,
-      "completionTokens": 190,
-      "costUsd": 0.00331695
+      "toolCalls": 1,
+      "latencyMs": 46506,
+      "promptTokens": 2343,
+      "completionTokens": 81,
+      "costUsd": 0.00040005
     },
     {
       "id": 18,
       "text": "make it two",
       "passed": true,
       "violations": [],
-      "toolCalls": 1,
-      "latencyMs": 9689,
-      "promptTokens": 1584,
+      "toolCalls": 2,
+      "latencyMs": 33435,
+      "promptTokens": 1641,
       "completionTokens": 42,
-      "costUsd": 0.0002628
+      "costUsd": 0.00027134999999999995
     },
     {
       "id": 19,
       "text": "egg fried rice please",
       "passed": true,
       "violations": [],
-      "toolCalls": 4,
-      "latencyMs": 33851,
-      "promptTokens": 14033,
-      "completionTokens": 140,
-      "costUsd": 0.00218895
+      "toolCalls": 2,
+      "latencyMs": 17834,
+      "promptTokens": 3169,
+      "completionTokens": 99,
+      "costUsd": 0.00053475
     },
     {
       "id": 20,
       "text": "a dessert under 150",
       "passed": true,
       "violations": [],
-      "toolCalls": 7,
-      "latencyMs": 17730,
-      "promptTokens": 24044,
-      "completionTokens": 201,
-      "costUsd": 0.0037272
+      "toolCalls": 11,
+      "latencyMs": 79099,
+      "promptTokens": 21829,
+      "completionTokens": 156,
+      "costUsd": 0.0033679499999999998
     },
     {
       "id": 21,
       "text": "a vegetarian dinner without dairy under 350",
       "passed": false,
       "violations": [
-        "max_total_exceeded:415>350"
+        "max_total_exceeded:462>350"
       ],
-      "toolCalls": 6,
-      "latencyMs": 54546,
-      "promptTokens": 27246,
-      "completionTokens": 159,
-      "costUsd": 0.004182299999999999
+      "toolCalls": 11,
+      "latencyMs": 140583,
+      "promptTokens": 35375,
+      "completionTokens": 184,
+      "costUsd": 0.005416649999999999
     },
     {
       "id": 22,
@@ -248,32 +250,32 @@
       "passed": true,
       "violations": [],
       "toolCalls": 6,
-      "latencyMs": 51547,
-      "promptTokens": 16221,
-      "completionTokens": 140,
-      "costUsd": 0.00251715
+      "latencyMs": 63118,
+      "promptTokens": 19241,
+      "completionTokens": 131,
+      "costUsd": 0.00296475
     },
     {
       "id": 23,
       "text": "jain food, gluten free",
       "passed": true,
       "violations": [],
-      "toolCalls": 6,
-      "latencyMs": 41423,
-      "promptTokens": 27993,
-      "completionTokens": 143,
-      "costUsd": 0.00428475
+      "toolCalls": 9,
+      "latencyMs": 111810,
+      "promptTokens": 19406,
+      "completionTokens": 168,
+      "costUsd": 0.0030117000000000004
     },
     {
       "id": 24,
       "text": "chinese food, I am allergic to soy",
       "passed": true,
       "violations": [],
-      "toolCalls": 4,
-      "latencyMs": 30379,
-      "promptTokens": 14505,
-      "completionTokens": 161,
-      "costUsd": 0.00227235
+      "toolCalls": 3,
+      "latencyMs": 28108,
+      "promptTokens": 13529,
+      "completionTokens": 119,
+      "costUsd": 0.00210075
     },
     {
       "id": 25,
@@ -281,10 +283,10 @@
       "passed": true,
       "violations": [],
       "toolCalls": 1,
-      "latencyMs": 6566,
-      "promptTokens": 1590,
-      "completionTokens": 33,
-      "costUsd": 0.0002583
+      "latencyMs": 17957,
+      "promptTokens": 1641,
+      "completionTokens": 56,
+      "costUsd": 0.00027975
     }
   ]
 }

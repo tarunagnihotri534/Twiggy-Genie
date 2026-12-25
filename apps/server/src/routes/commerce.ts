@@ -13,7 +13,10 @@ import {
   getCart,
   addToCart,
   updateCartItemQuantity,
+  removeFromCart,
   clearCart,
+  applyCouponToCart,
+  removeCouponFromCart,
   previewOrder,
   placeOrder,
   listOrders,
@@ -217,8 +220,15 @@ commerceRouter.post('/cart/items', async (req: AuthenticatedRequest, res) => {
     res.status(400).json({ error: 'Invalid cart item payload', details: parsed.error.flatten() });
     return;
   }
+  const expectedVersion =
+    typeof req.body?.expected_version === 'number' ? req.body.expected_version : undefined;
   try {
-    const cart = await addToCart(req.userId!, parsed.data.dish_id, parsed.data.quantity);
+    const cart = await addToCart(
+      req.userId!,
+      parsed.data.dish_id,
+      parsed.data.quantity,
+      expectedVersion,
+    );
     res.status(201).json({ cart });
   } catch (err) {
     handleError(res, err);
@@ -231,11 +241,29 @@ commerceRouter.patch('/cart/items/:dish_id', async (req: AuthenticatedRequest, r
     res.status(400).json({ error: 'Invalid quantity payload', details: parsed.error.flatten() });
     return;
   }
+  const expectedVersion =
+    typeof req.body?.expected_version === 'number' ? req.body.expected_version : undefined;
   try {
     const cart = await updateCartItemQuantity(
       req.userId!,
       String(req.params.dish_id),
       parsed.data.quantity,
+      expectedVersion,
+    );
+    res.json({ cart });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+commerceRouter.delete('/cart/items/:dish_id', async (req: AuthenticatedRequest, res) => {
+  const expectedVersion =
+    typeof req.body?.expected_version === 'number' ? req.body.expected_version : undefined;
+  try {
+    const cart = await removeFromCart(
+      req.userId!,
+      String(req.params.dish_id),
+      expectedVersion,
     );
     res.json({ cart });
   } catch (err) {
@@ -244,8 +272,38 @@ commerceRouter.patch('/cart/items/:dish_id', async (req: AuthenticatedRequest, r
 });
 
 commerceRouter.delete('/cart', async (req: AuthenticatedRequest, res) => {
+  const expectedVersion =
+    typeof req.body?.expected_version === 'number' ? req.body.expected_version : undefined;
   try {
-    const cart = await clearCart(req.userId!);
+    const cart = await clearCart(req.userId!, expectedVersion);
+    res.json({ cart });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+commerceRouter.post('/cart/coupon', async (req: AuthenticatedRequest, res) => {
+  const couponCode =
+    typeof req.body?.coupon_code === 'string' ? req.body.coupon_code.trim() : '';
+  if (!couponCode) {
+    res.status(400).json({ error: 'coupon_code is required', code: 'coupon_invalid' });
+    return;
+  }
+  const expectedVersion =
+    typeof req.body?.expected_version === 'number' ? req.body.expected_version : undefined;
+  try {
+    const cart = await applyCouponToCart(req.userId!, couponCode, expectedVersion);
+    res.json({ cart });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+commerceRouter.delete('/cart/coupon', async (req: AuthenticatedRequest, res) => {
+  const expectedVersion =
+    typeof req.body?.expected_version === 'number' ? req.body.expected_version : undefined;
+  try {
+    const cart = await removeCouponFromCart(req.userId!, expectedVersion);
     res.json({ cart });
   } catch (err) {
     handleError(res, err);

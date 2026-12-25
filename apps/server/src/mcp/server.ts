@@ -8,6 +8,11 @@ import {
   searchRestaurantsWithSummary,
   getRestaurantMenu,
   addToCart,
+  updateCartItemQuantity,
+  removeFromCart,
+  clearCart,
+  applyCouponToCart,
+  removeCouponFromCart,
   getCart,
   previewOrder,
   placeOrder,
@@ -79,18 +84,37 @@ const CartItemOutput = z.object({
 const CartOutput = z.object({
   id: z.string(),
   userId: z.string(),
+  version: z.number().optional(),
   restaurant_id: z.string().nullable(),
   restaurant: z
     .object({
       id: z.string(),
       name: z.string(),
       city: z.string(),
+      cuisine: z.string().optional(),
       is_open: z.boolean(),
     })
     .nullable(),
   items: z.array(CartItemOutput),
+  itemCount: z.number().optional(),
+  subtotalAmount: z.number().optional(),
+  couponCode: z.string().nullable().optional(),
+  discountAmount: z.number().optional(),
+  fees: z.number().optional(),
   totalAmount: z.number(),
   estimatedEtaMinutes: z.number(),
+  budgetStatus: z
+    .object({
+      limit: z.number().nullable(),
+      total: z.number(),
+      remaining: z.number().nullable(),
+      exceeded: z.boolean(),
+      nearLimit: z.boolean(),
+      percentage: z.number().nullable(),
+    })
+    .optional(),
+  requiresHighValueConfirmation: z.boolean().optional(),
+  warnings: z.array(z.string()).optional(),
 });
 
 const OrderOutput = z.object({
@@ -326,6 +350,89 @@ export function createMcpServerForUser(userId: string): McpServer {
     async () =>
       runLoggedTool('view_cart', userId, async () => ({
         cart: await getCart(userId),
+      })),
+  );
+
+  server.registerTool(
+    'update_cart_item',
+    {
+      description:
+        'Set the quantity of a dish already in the user cart (1 to 20, or 0 to remove it). Enforces open restaurant, diet, and allergens.',
+      inputSchema: {
+        dish_id: z.string().min(1).max(32).describe('Dish ID in cart, e.g. D0001'),
+        quantity: z.number().int().min(0).max(20).describe('New quantity (0 removes the item, max 20)'),
+      },
+      outputSchema: {
+        cart: CartOutput,
+      },
+    },
+    async ({ dish_id, quantity }) =>
+      runLoggedTool('update_cart_item', userId, async () => ({
+        cart: await updateCartItemQuantity(userId, dish_id, quantity),
+      })),
+  );
+
+  server.registerTool(
+    'remove_from_cart',
+    {
+      description: 'Remove a specific dish from the user cart by dish_id.',
+      inputSchema: {
+        dish_id: z.string().min(1).max(32).describe('Dish ID to remove from cart'),
+      },
+      outputSchema: {
+        cart: CartOutput,
+      },
+    },
+    async ({ dish_id }) =>
+      runLoggedTool('remove_from_cart', userId, async () => ({
+        cart: await removeFromCart(userId, dish_id),
+      })),
+  );
+
+  server.registerTool(
+    'clear_cart',
+    {
+      description: 'Clear all items and any applied coupon from the user cart.',
+      inputSchema: {},
+      outputSchema: {
+        cart: CartOutput,
+      },
+    },
+    async () =>
+      runLoggedTool('clear_cart', userId, async () => ({
+        cart: await clearCart(userId),
+      })),
+  );
+
+  server.registerTool(
+    'apply_coupon',
+    {
+      description: 'Validate and apply a coupon code to the user cart.',
+      inputSchema: {
+        coupon_code: z.string().min(1).max(32).describe('Coupon code, e.g. WELCOME50'),
+      },
+      outputSchema: {
+        cart: CartOutput,
+      },
+    },
+    async ({ coupon_code }) =>
+      runLoggedTool('apply_coupon', userId, async () => ({
+        cart: await applyCouponToCart(userId, coupon_code),
+      })),
+  );
+
+  server.registerTool(
+    'remove_coupon',
+    {
+      description: 'Remove the currently applied coupon from the user cart.',
+      inputSchema: {},
+      outputSchema: {
+        cart: CartOutput,
+      },
+    },
+    async () =>
+      runLoggedTool('remove_coupon', userId, async () => ({
+        cart: await removeCouponFromCart(userId),
       })),
   );
 

@@ -154,8 +154,13 @@ Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the tok
 | --- | --- | --- | --- | --- |
 | `search_restaurants` | Search restaurants in a city with filters and ETA | `city?`, `cuisine?`, `query?`, `veg?`, `maxPrice?`, `minRating?`, `maxEtaMinutes?`, `openOnly?` | `restaurants[]` (`estimated_eta_minutes`, `description_untrusted`, `safe_dishes_count`) | `USER_NOT_FOUND`, `database_unavailable` |
 | `get_menu` | Fetch a restaurant's menu with profile `blocked_reason` flags | `restaurant_id`, `veg_type?`, `jain_friendly?`, `maxPrice?`, `maxSpice?` | `restaurant` (`description_untrusted`), `dishes[]` (`blocked_reason`, `estimated_eta_minutes`) | `RESTAURANT_NOT_FOUND`, `database_unavailable` |
-| `add_to_cart` | Add a dish to the user's cart after guardrail checks | `dish_id`, `quantity` (`1..20`) | `cart` (`items[]`, `totalAmount`, `estimatedEtaMinutes`) | `DISH_NOT_FOUND`, `restaurant_closed`, `allergen_blocked`, `diet_violation`, `different_restaurant_cart` |
-| `view_cart` | View current cart items, total, and ETA | `{}` | `cart` | `USER_NOT_FOUND`, `database_unavailable` |
+| `add_to_cart` | Add a dish to the user's cart after guardrail checks | `dish_id`, `quantity` (`1..20`) | `cart` (`items[]`, `subtotalAmount`, `discountAmount`, `totalAmount`, `budgetStatus`, `version`, `warnings`) | `DISH_NOT_FOUND`, `invalid_quantity`, `restaurant_closed`, `allergen_blocked`, `diet_violation`, `different_restaurant_cart`, `cart_conflict` |
+| `view_cart` | View current cart items, totals, budget status, and ETA | `{}` | `cart` | `USER_NOT_FOUND`, `database_unavailable` |
+| `update_cart_item` | Set quantity (`1..20`, or `0` to remove) with guardrail re-checks | `dish_id`, `quantity` (`0..20`) | `cart` | `CART_NOT_FOUND`, `ITEM_NOT_IN_CART`, `invalid_quantity`, `restaurant_closed`, `allergen_blocked`, `diet_violation`, `cart_conflict` |
+| `remove_from_cart` | Remove a dish from the cart | `dish_id` | `cart` | `CART_NOT_FOUND`, `ITEM_NOT_IN_CART`, `cart_conflict` |
+| `clear_cart` | Clear all items and any applied coupon from the cart | `{}` | `cart` | `cart_conflict`, `database_unavailable` |
+| `apply_coupon` | Validate and attach a coupon code to the cart | `coupon_code` | `cart` | `empty_cart`, `coupon_invalid`, `coupon_expired`, `coupon_min_order_not_met`, `coupon_already_used` |
+| `remove_coupon` | Remove the applied coupon from the cart | `{}` | `cart` | `cart_conflict`, `database_unavailable` |
 | `preview_order` | Validate cart + budget and create a 5-min `confirmation_id` | `max_budget?`, `coupon_code?` | `confirmation_id`, `items[]`, `subtotalAmount`, `discountAmount`, `coupon_code`, `totalAmount`, `estimatedEtaMinutes`, `requires_high_value_confirmation`, `expiresAt` | `empty_cart`, `restaurant_closed`, `allergen_blocked`, `diet_violation`, `budget_exceeded`, `coupon_invalid`, `coupon_expired`, `coupon_min_order_not_met`, `coupon_already_used` |
 | `place_order` | Atomically claim confirmation and create an order | `confirmation_id`, `high_value_confirmed?` | `order` (`id`, `status: "PLACED"`, `items[]`, `totalAmount`, `etaMinutes`) | `confirmation_invalid`, `confirmation_expired`, `confirmation_required_high_value`, `empty_cart`, `restaurant_closed`, `allergen_blocked`, `diet_violation` |
 | `track_order` | Get live elapsed-time status for user's order | `order_id` | `order` (`status`, `placedAt`, `etaMinutes`) | `ORDER_NOT_FOUND`, `database_unavailable` |
@@ -278,7 +283,7 @@ twiggy-genie/
 ## 8. Limitations and License
 
 ### Known Limitations
-- **Cart Removal via MCP:** The 8 required MCP tools do not include a `remove_from_cart` tool, so if an external MCP client adds an over-budget item, it can be cleared/edited via REST (`PATCH /api/cart/items/:dish_id` or `DELETE /api/cart`) rather than MCP.
+- **Cart REST Endpoints:** UI buttons and REST clients share the exact same server cart layer (`GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/:dish_id`, `DELETE /api/cart/items/:dish_id`, `DELETE /api/cart`, `POST /api/cart/coupon`, `DELETE /api/cart/coupon`) as the MCP tools.
 - **Render Free-Tier Cold Starts:** First request after idle takes ~45–60s unless kept warm via an external `/health` ping.
 - **Hinglish Eval Coverage:** Hinglish `"haan"` confirmation is tested in unit tests and live `/api/chat` checks, but `data/intents.json` contains English intents only.
 

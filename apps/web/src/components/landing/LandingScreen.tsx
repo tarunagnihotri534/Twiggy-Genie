@@ -1,19 +1,16 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import dynamic from 'next/dynamic';
 import Image from 'next/image';
-import { ShieldCheck, Lock, ArrowRight, Sparkles, X } from 'lucide-react';
+import {
+  ShieldCheck,
+  Lock,
+  ArrowRight,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { AuthPanel, UserProfile } from '@/components/auth/AuthPanel';
 import { MobileShowcase } from './MobileShowcase';
-
-const LandingSections = dynamic(
-  () => import('./LandingSections').then((m) => m.LandingSections),
-  {
-    ssr: false,
-    loading: () => <div className="h-48 bg-[var(--bg)]" />,
-  },
-);
 
 interface LandingScreenProps {
   apiUrl: string;
@@ -38,86 +35,85 @@ export function LandingScreen({ apiUrl, onAuthenticated }: LandingScreenProps) {
   }, [authTab]);
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--fg)]">
-      {/* Above-the-fold Warm Amber Hero */}
-      <div className="relative overflow-hidden bg-gradient-to-br from-[#f6d598] via-[#f0bf6b] to-[#e4a645] text-zinc-950">
-        {/* Subtle concentric decorative arcs */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-44 -left-44 h-[480px] w-[480px] rounded-full border-[48px] border-white/15"
+    <div className="relative flex h-[100dvh] flex-col justify-between overflow-hidden bg-gradient-to-br from-[#f6d598] via-[#f0bf6b] to-[#e4a645] text-zinc-950">
+      {/* Subtle concentric decorative arcs */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-44 -left-44 h-[460px] w-[460px] rounded-full border-[46px] border-white/15"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-28 -top-28 h-[340px] w-[340px] rounded-full border-[34px] border-white/15"
+      />
+
+      {/* Top Bar: Logo aligned to 64px desktop left edge */}
+      <header className="relative z-30 flex w-full shrink-0 items-center justify-between px-5 pt-4 sm:px-8 lg:px-16 lg:pt-6">
+        <Image
+          src="/logo.png"
+          alt="Twiggy Genie"
+          width={180}
+          height={97}
+          priority
+          style={{ width: 'auto', height: '42px' }}
         />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-28 -top-28 h-[360px] w-[360px] rounded-full border-[36px] border-white/15"
-        />
+      </header>
 
-        {/* Top Bar: Logo only */}
-        <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
-          <Image
-            src="/logo.png"
-            alt="Twiggy Genie"
-            width={240}
-            height={130}
-            priority
-            className="h-11 w-auto object-contain sm:h-13"
-          />
-        </header>
+        {/* Text Column: max 45% on desktop, centered on mobile/tablet */}
+      <main className="relative z-10 flex w-full min-w-0 max-w-full flex-1 min-h-0 flex-col items-center justify-between gap-2 px-5 py-2 sm:px-8 lg:flex-row lg:items-center lg:justify-center lg:gap-12 lg:px-16 lg:py-0">
+        {/* Text Column: max 45% on desktop, centered on mobile/tablet */}
+        <section className="relative z-20 flex w-full min-w-0 max-w-full shrink-0 flex-col items-center text-center lg:w-[45%] lg:max-w-[45%] lg:items-start lg:text-left">
+          <h1 className="max-w-[560px] text-3xl font-extrabold leading-[1.1] tracking-tight text-zinc-950 sm:text-4xl lg:text-5xl">
+            Order food by just asking
+          </h1>
 
-        {/* Main Hero + Slim Phone Mockups */}
-        <main className="relative z-10 mx-auto grid max-w-6xl grid-cols-1 items-center gap-8 px-4 pb-14 pt-4 sm:px-6 lg:grid-cols-12 lg:gap-8 lg:pb-16 lg:pt-8">
-          {/* Left Headline & Two CTAs */}
-          <section className="space-y-5 lg:col-span-5">
-            <div className="space-y-3">
-              <h1 className="text-3xl font-extrabold tracking-tight text-zinc-950 sm:text-5xl">
-                Order food by just asking
-              </h1>
+          <p className="mt-4 max-w-[520px] text-sm font-medium leading-[1.5] text-zinc-900 sm:text-base xl:mt-[20px]">
+            Server-enforced allergen and diet checks on every dish, plus an explicit cart preview before you pay.
+          </p>
 
-              <p className="max-w-md text-sm font-medium leading-relaxed text-zinc-900 sm:text-base">
-                Server-enforced allergen and diet checks on every dish, plus an explicit cart preview before you pay.
-              </p>
-            </div>
+          {/* Primary & Secondary CTAs (52px height, 12px gap) */}
+          <div className="mt-5 flex w-full flex-col gap-[12px] sm:w-auto sm:flex-row sm:items-center xl:mt-[28px]">
+            <button
+              type="button"
+              onClick={() => setAuthTab('login')}
+              className="inline-flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-zinc-950 px-6 text-sm font-semibold text-white shadow-lg transition hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 sm:w-auto"
+            >
+              <span>Login to continue</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
 
-            <div className="flex flex-wrap gap-2 text-xs font-medium text-zinc-900">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1.5 shadow-sm">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
-                Allergen &amp; diet guardrails
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1.5 shadow-sm">
-                <Lock className="h-3.5 w-3.5 text-zinc-900" />
-                Confirm before ordering
-              </span>
-            </div>
+            <button
+              type="button"
+              onClick={() => setAuthTab('quick')}
+              className="inline-flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl border border-zinc-950/25 bg-white/85 px-5 text-sm font-semibold text-zinc-950 shadow-sm transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 sm:w-auto"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>Try without an account</span>
+            </button>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => setAuthTab('login')}
-                className="inline-flex items-center gap-2 rounded-2xl bg-zinc-950 px-5 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950"
-              >
-                <span>Login to continue</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
+          {/* Safety pills */}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-[10px] text-xs font-medium text-zinc-900 lg:justify-start xl:mt-[24px]">
+            <span className="inline-flex h-[36px] items-center gap-1.5 rounded-full bg-white/85 px-3.5 shadow-sm">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
+              Allergen &amp; diet guardrails
+            </span>
+            <span className="inline-flex h-[36px] items-center gap-1.5 rounded-full bg-white/85 px-3.5 shadow-sm">
+              <Lock className="h-3.5 w-3.5 text-zinc-900" />
+              Confirm before ordering
+            </span>
+          </div>
+        </section>
 
-              <button
-                type="button"
-                onClick={() => setAuthTab('quick')}
-                className="inline-flex items-center gap-2 rounded-2xl border border-zinc-950/25 bg-white/85 px-5 py-3 text-sm font-semibold text-zinc-950 shadow-sm transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950"
-              >
-                <Sparkles className="h-4 w-4" />
-                <span>Try without an account</span>
-              </button>
-            </div>
-          </section>
+        {/* Phone Group: Centered vertically, only hero/viewport edge may crop */}
+        <section className="relative z-10 flex w-full min-w-0 flex-1 min-h-0 items-center justify-center">
+          <MobileShowcase />
+        </section>
+      </main>
 
-          {/* Right Slim Phone Mockups */}
-          <section className="lg:col-span-7">
-            <MobileShowcase />
-          </section>
-        </main>
-      </div>
-
-      {/* Lazy-loaded Below-the-fold Sections */}
-      <LandingSections />
+      {/* Slim Footer Row: 64px side padding on desktop, 24px from bottom */}
+      <footer className="relative z-30 flex w-full shrink-0 items-center justify-center px-5 pb-4 text-xs font-medium text-zinc-900/85 sm:px-8 md:justify-end lg:px-16 lg:pb-[24px]">
+        <span>Built for India AI Open</span>
+      </footer>
 
       {/* Auth Modal */}
       {authTab && (

@@ -56,10 +56,17 @@ export function extractLatestPreviewState(messages: any[]): PreviewState {
               confirmationId: data.confirmation_id,
             };
           }
-        } else if (toolName === 'add_to_cart' || toolName === 'place_order') {
-          if (toolName === 'add_to_cart' || (toolName === 'place_order' && !part.output?.isError)) {
-            state = { hasPreview: false, requiresExtraConfirm: false };
-          }
+        } else if (
+          toolName === 'add_to_cart' ||
+          toolName === 'update_cart_item' ||
+          toolName === 'remove_from_cart' ||
+          toolName === 'clear_cart' ||
+          toolName === 'apply_coupon' ||
+          toolName === 'remove_coupon' ||
+          toolName === 'reorder_from_past' ||
+          (toolName === 'place_order' && !part.output?.isError)
+        ) {
+          state = { hasPreview: false, requiresExtraConfirm: false };
         }
       }
       if (part?.type === 'tool-invocation' && part.toolInvocation?.state === 'result') {
@@ -77,6 +84,12 @@ export function extractLatestPreviewState(messages: any[]): PreviewState {
           }
         } else if (
           inv.toolName === 'add_to_cart' ||
+          inv.toolName === 'update_cart_item' ||
+          inv.toolName === 'remove_from_cart' ||
+          inv.toolName === 'clear_cart' ||
+          inv.toolName === 'apply_coupon' ||
+          inv.toolName === 'remove_coupon' ||
+          inv.toolName === 'reorder_from_past' ||
           (inv.toolName === 'place_order' && !inv.result?.isError)
         ) {
           state = { hasPreview: false, requiresExtraConfirm: false };
@@ -164,6 +177,16 @@ export function formatFriendlyToolError(rawError: any): {
           : undefined,
       };
     }
+    case 'cart_conflict':
+      return {
+        code,
+        message: 'Your cart was updated elsewhere. Refreshing the latest cart.',
+      };
+    case 'invalid_quantity':
+      return {
+        code,
+        message: parsed?.error ?? 'Quantity must be between 1 and 20 (or 0 to remove).',
+      };
     case 'cart_change_failed':
       return {
         code,
@@ -257,7 +280,16 @@ export async function createMcpToolSet(
     if (cacheable && turnCache.has(cacheKey)) {
       return turnCache.get(cacheKey);
     }
-    if (name === 'add_to_cart' || name === 'place_order') {
+    if (
+      name === 'add_to_cart' ||
+      name === 'update_cart_item' ||
+      name === 'remove_from_cart' ||
+      name === 'clear_cart' ||
+      name === 'apply_coupon' ||
+      name === 'remove_coupon' ||
+      name === 'reorder_from_past' ||
+      name === 'place_order'
+    ) {
       turnCache.clear();
     }
 
@@ -266,8 +298,14 @@ export async function createMcpToolSet(
     const latencyMs = Date.now() - t0;
     console.log(JSON.stringify({ event: 'web_mcp_call', tool: name, latencyMs, isError: Boolean(res.isError) }));
 
+    const isCartMutator =
+      name === 'add_to_cart' ||
+      name === 'update_cart_item' ||
+      name === 'remove_from_cart' ||
+      name === 'clear_cart';
+
     if (res.isError) {
-      if (name === 'add_to_cart') lastCartChangeFailed = true;
+      if (isCartMutator) lastCartChangeFailed = true;
       const errText = res.content?.[0]?.text ?? 'Tool error';
       const parsed = safeParse(errText);
       return {
@@ -277,7 +315,7 @@ export async function createMcpToolSet(
         ...(parsed && typeof parsed === 'object' ? parsed : {}),
       };
     }
-    if (name === 'add_to_cart') lastCartChangeFailed = false;
+    if (isCartMutator) lastCartChangeFailed = false;
     const out = res.structuredContent ?? safeParse(res);
     if (cacheable) {
       turnCache.set(cacheKey, out);
@@ -369,6 +407,44 @@ export async function createMcpToolSet(
       description: 'View current cart items, totalAmount, and ETA.',
       inputSchema: z.object({}),
       execute: async () => callMcp('view_cart', {}),
+    }),
+
+    update_cart_item: tool({
+      description:
+        'Set quantity of a dish already in the cart (1-20, or 0 to remove). Use for "make it two" etc.',
+      inputSchema: z.object({
+        dish_id: z.string().min(1),
+        quantity: z.number().int().min(0).max(20),
+      }),
+      execute: async (args) => callMcp('update_cart_item', args),
+    }),
+
+    remove_from_cart: tool({
+      description: 'Remove a specific dish from the cart by dish_id.',
+      inputSchema: z.object({
+        dish_id: z.string().min(1),
+      }),
+      execute: async (args) => callMcp('remove_from_cart', args),
+    }),
+
+    clear_cart: tool({
+      description: 'Clear all items and any coupon from the cart ("start over").',
+      inputSchema: z.object({}),
+      execute: async () => callMcp('clear_cart', {}),
+    }),
+
+    apply_coupon: tool({
+      description: 'Apply and validate a coupon code on the cart.',
+      inputSchema: z.object({
+        coupon_code: z.string().min(1).max(32),
+      }),
+      execute: async (args) => callMcp('apply_coupon', args),
+    }),
+
+    remove_coupon: tool({
+      description: 'Remove the currently applied coupon from the cart.',
+      inputSchema: z.object({}),
+      execute: async () => callMcp('remove_coupon', {}),
     }),
 
     preview_order: tool({

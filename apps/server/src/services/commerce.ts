@@ -473,8 +473,57 @@ export async function getRestaurantMenu(
   };
 }
 
+async function runInTx<T>(fn: (tx: any) => Promise<T>): Promise<T> {
+  if (typeof (prisma as any).$transaction === 'function') {
+    return (prisma as any).$transaction(fn);
+  }
+  return fn(prisma);
+}
+
+async function bumpCartVersion(
+  tx: any,
+  cart: { id: string; version?: number },
+  expectedVersion?: number,
+  extraData: Record<string, unknown> = {},
+) {
+  if (
+    expectedVersion !== undefined &&
+    typeof cart.version === 'number' &&
+    cart.version !== expectedVersion
+  ) {
+    throw new CommerceError(
+      409,
+      'cart_conflict',
+      'Cart was updated elsewhere. Refreshing latest cart.',
+      { expectedVersion, currentVersion: cart.version },
+    );
+  }
+
+  if (typeof tx.cart?.updateMany === 'function' && typeof cart.version === 'number') {
+    const updated = await tx.cart.updateMany({
+      where: { id: cart.id, version: cart.version },
+      data: { ...extraData, version: { increment: 1 } },
+    });
+    if (updated.count !== 1) {
+      throw new CommerceError(
+        409,
+        'cart_conflict',
+        'Cart was updated concurrently. Please retry.',
+      );
+    }
+    return;
+  }
+
+  if (Object.keys(extraData).length > 0 && typeof tx.cart?.update === 'function') {
+    await tx.cart.update({
+      where: { id: cart.id },
+      data: extraData,
+    });
+  }
+}
+
 export async function getCart(userId: string) {
-  const userLoc = await getUserProfile(userId);
+  const user = await getUserProfile(userId);
   let cart = await prisma.cart.findUnique({
     where: { userId },
     include: {
@@ -499,10 +548,56 @@ export async function getCart(userId: string) {
     });
   }
 
-  const totalAmount = cart.items.reduce(
-    (sum, item) => sum + item.dish.price * item.quantity,
-    0,
-  );
+  const mappedItems = cart.items.map((item) => ({
+    dish_id: item.dish_id,
+    name: item.dish.name,
+    veg_type: item.dish.veg_type,
+    jain_friendly: item.dish.jain_friendly,
+    spice_level: item.dish.spice_level,
+    allergens: item.dish.allergens,
+    price: item.dish.price,
+    prep_minutes: item.dish.prep_minutes,
+    quantity: item.quantity,
+    lineTotal: item.dish.price * item.quantity,
+  }));
+
+  const itemCount = mappedItems.reduce((sum, i) => sum + i.quantity, 0);
+  const subtotalAmount = mappedItems.reduce((sum, i) => sum + i.lineTotal, 0);
+  const warnings: string[] = [];
+
+  let couponCode: string | null = (cart as any).couponCode ?? null;
+  let discountAmount = 0;
+
+  if (couponCode && subtotalAmount > 0) {
+    try {
+      const couponRes = await validateAndComputeCoupon(userId, subtotalAmount, couponCode);
+      couponCode = couponRes.couponCode;
+      discountAmount = couponRes.discountAmount;
+    } catch (err) {
+      const msg = err instanceof CommerceError ? err.message : 'Coupon is no longer valid';
+      warnings.push(`Coupon ${couponCode} removed: ${msg}`);
+      couponCode = null;
+      discountAmount = 0;
+      if (typeof prisma.cart?.update === 'function') {
+        await prisma.cart.update({
+          where: { id: cart.id },
+          data: { couponCode: null },
+        }).catch(() => {});
+      }
+    }
+  } else if (couponCode && subtotalAmount === 0) {
+    couponCode = null;
+    if (typeof prisma.cart?.update === 'function') {
+      await prisma.cart.update({
+        where: { id: cart.id },
+        data: { couponCode: null },
+      }).catch(() => {});
+    }
+  }
+
+  const fees = 0;
+  const totalAmount = Math.max(0, subtotalAmount - discountAmount + fees);
+
   const maxPrep =
     cart.items.length > 0
       ? Math.max(...cart.items.map((i) => i.dish.prep_minutes))
@@ -511,32 +606,80 @@ export async function getCart(userId: string) {
     cart.restaurant && cart.items.length > 0
       ? calculateDeliveryEta(
           maxPrep,
-          userLoc.lat,
-          userLoc.lng,
+          user.lat,
+          user.lng,
           cart.restaurant.lat,
           cart.restaurant.lng,
         )
       : 0;
 
+  if (cart.restaurant && !cart.restaurant.is_open && mappedItems.length > 0) {
+    warnings.push(`${cart.restaurant.name} is currently closed.`);
+  }
+
+  const violations = checkCartGuardrails(
+    user,
+    mappedItems.map((i) => ({
+      id: i.dish_id,
+      name: i.name,
+      veg_type: i.veg_type,
+      jain_friendly: i.jain_friendly,
+      allergens: i.allergens,
+    })),
+  );
+  for (const v of violations) {
+    warnings.push(v.reason);
+  }
+
+  const limit =
+    typeof user.defaultBudget === 'number' && user.defaultBudget > 0
+      ? user.defaultBudget
+      : null;
+  const exceeded = limit !== null && totalAmount > limit;
+  const nearLimit = limit !== null && !exceeded && totalAmount >= limit * 0.8;
+  const percentage =
+    limit !== null && limit > 0
+      ? Math.min(100, Math.round((totalAmount / limit) * 100))
+      : null;
+  const remaining = limit !== null ? limit - totalAmount : null;
+
+  if (exceeded && limit !== null) {
+    warnings.push(
+      `Cart total ₹${totalAmount} exceeds your ₹${limit} budget by ₹${totalAmount - limit}.`,
+    );
+  }
+
+  const requiresHighValueConfirmation = totalAmount > HIGH_VALUE_ORDER_THRESHOLD;
+  if (requiresHighValueConfirmation) {
+    warnings.push(
+      `Total exceeds ₹${HIGH_VALUE_ORDER_THRESHOLD}; a second high-value confirmation is required.`,
+    );
+  }
+
   return {
     id: cart.id,
     userId: cart.userId,
+    version: typeof (cart as any).version === 'number' ? (cart as any).version : 1,
     restaurant_id: cart.restaurant_id,
     restaurant: cart.restaurant,
-    items: cart.items.map((item) => ({
-      dish_id: item.dish_id,
-      name: item.dish.name,
-      veg_type: item.dish.veg_type,
-      jain_friendly: item.dish.jain_friendly,
-      spice_level: item.dish.spice_level,
-      allergens: item.dish.allergens,
-      price: item.dish.price,
-      prep_minutes: item.dish.prep_minutes,
-      quantity: item.quantity,
-      lineTotal: item.dish.price * item.quantity,
-    })),
+    items: mappedItems,
+    itemCount,
+    subtotalAmount,
+    couponCode,
+    discountAmount,
+    fees,
     totalAmount,
     estimatedEtaMinutes,
+    budgetStatus: {
+      limit,
+      total: totalAmount,
+      remaining,
+      exceeded,
+      nearLimit,
+      percentage,
+    },
+    requiresHighValueConfirmation,
+    warnings,
   };
 }
 
@@ -544,7 +687,16 @@ export async function addToCart(
   userId: string,
   dishId: string,
   quantity: number,
+  expectedVersion?: number,
 ) {
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
+    throw new CommerceError(
+      400,
+      'invalid_quantity',
+      'Quantity must be an integer between 1 and 20',
+    );
+  }
+
   const user = await getUserProfile(userId);
   const dish = await prisma.dish.findUnique({
     where: { id: dishId },
@@ -571,62 +723,73 @@ export async function addToCart(
     });
   }
 
-  let cart = await prisma.cart.findUnique({
-    where: { userId },
-    include: { items: true },
-  });
-  if (!cart) {
-    cart = await prisma.cart.create({
-      data: { userId },
+  const catalogue = await getCatalogue();
+
+  await runInTx(async (tx) => {
+    let cart = await tx.cart.findUnique({
+      where: { userId },
       include: { items: true },
     });
-  }
+    if (!cart) {
+      cart = await tx.cart.create({
+        data: { userId },
+        include: { items: true },
+      });
+    }
 
-  if (
-    cart.restaurant_id &&
-    cart.restaurant_id !== dish.restaurant_id &&
-    cart.items.length > 0
-  ) {
-    const catalogue = await getCatalogue();
-    const currentRest = catalogue
-      ? catalogue.restaurantById.get(cart.restaurant_id)
-      : await prisma.restaurant.findUnique({
-          where: { id: cart.restaurant_id },
-          select: { id: true, name: true },
-        });
-    const currentName = currentRest?.name ?? cart.restaurant_id;
-    throw new CommerceError(
-      409,
-      'different_restaurant_cart',
-      `Your cart has items from ${currentName}. Start a new cart with ${dish.restaurant.name}?`,
-      {
-        current_restaurant: { id: cart.restaurant_id, name: currentName },
-        new_restaurant: { id: dish.restaurant.id, name: dish.restaurant.name },
-        requested_dish: { id: dish.id, name: dish.name, quantity },
-      },
-    );
-  }
+    if (
+      cart.restaurant_id &&
+      cart.restaurant_id !== dish.restaurant_id &&
+      cart.items.length > 0
+    ) {
+      const currentRest = catalogue
+        ? catalogue.restaurantById.get(cart.restaurant_id)
+        : await tx.restaurant.findUnique({
+            where: { id: cart.restaurant_id },
+            select: { id: true, name: true },
+          });
+      const currentName = currentRest?.name ?? cart.restaurant_id;
+      throw new CommerceError(
+        409,
+        'different_restaurant_cart',
+        `Your cart has items from ${currentName}. Start a new cart with ${dish.restaurant.name}?`,
+        {
+          current_restaurant: { id: cart.restaurant_id, name: currentName },
+          new_restaurant: { id: dish.restaurant.id, name: dish.restaurant.name },
+          requested_dish: { id: dish.id, name: dish.name, quantity },
+        },
+      );
+    }
 
-  await prisma.cart.update({
-    where: { id: cart.id },
-    data: { restaurant_id: dish.restaurant_id },
+    const existingItem = cart.items.find((i: any) => i.dish_id === dishId);
+    const nextQty = (existingItem ? existingItem.quantity : 0) + quantity;
+    if (nextQty > 20) {
+      throw new CommerceError(
+        400,
+        'invalid_quantity',
+        'Maximum quantity per dish is 20',
+      );
+    }
+
+    await bumpCartVersion(tx, cart, expectedVersion, {
+      restaurant_id: dish.restaurant_id,
+    });
+
+    if (existingItem) {
+      await tx.cartItem.update({
+        where: { id: existingItem.id },
+        data: { quantity: nextQty },
+      });
+    } else {
+      await tx.cartItem.create({
+        data: {
+          cartId: cart.id,
+          dish_id: dishId,
+          quantity,
+        },
+      });
+    }
   });
-
-  const existingItem = cart.items.find((i) => i.dish_id === dishId);
-  if (existingItem) {
-    await prisma.cartItem.update({
-      where: { id: existingItem.id },
-      data: { quantity: existingItem.quantity + quantity },
-    });
-  } else {
-    await prisma.cartItem.create({
-      data: {
-        cartId: cart.id,
-        dish_id: dishId,
-        quantity,
-      },
-    });
-  }
 
   await invalidateConfirmations(userId);
   return getCart(userId);
@@ -636,49 +799,144 @@ export async function updateCartItemQuantity(
   userId: string,
   dishId: string,
   quantity: number,
+  expectedVersion?: number,
 ) {
-  const cart = await prisma.cart.findUnique({
-    where: { userId },
-    include: { items: true },
-  });
-  if (!cart) {
-    throw new CommerceError(404, 'CART_NOT_FOUND', 'Cart not found');
+  if (!Number.isInteger(quantity) || quantity < 0 || quantity > 20) {
+    throw new CommerceError(
+      400,
+      'invalid_quantity',
+      'Quantity must be an integer between 0 and 20',
+    );
   }
 
-  const existing = cart.items.find((i) => i.dish_id === dishId);
-  if (!existing) {
-    throw new CommerceError(404, 'ITEM_NOT_IN_CART', `Dish ${dishId} is not in your cart`);
-  }
+  const user = quantity > 0 ? await getUserProfile(userId) : null;
 
-  if (quantity <= 0) {
-    await prisma.cartItem.delete({ where: { id: existing.id } });
-    const remaining = cart.items.filter((i) => i.dish_id !== dishId);
-    if (remaining.length === 0) {
-      await prisma.cart.update({
-        where: { id: cart.id },
-        data: { restaurant_id: null },
+  await runInTx(async (tx) => {
+    const cart = await tx.cart.findUnique({
+      where: { userId },
+      include: { items: true },
+    });
+    if (!cart) {
+      throw new CommerceError(404, 'CART_NOT_FOUND', 'Cart not found');
+    }
+
+    const existing = cart.items.find((i: any) => i.dish_id === dishId);
+    if (!existing) {
+      throw new CommerceError(
+        404,
+        'ITEM_NOT_IN_CART',
+        `Dish ${dishId} is not in your cart`,
+      );
+    }
+
+    if (quantity > 0 && user) {
+      const dish = await tx.dish.findUnique({
+        where: { id: dishId },
+        include: { restaurant: true },
+      });
+      if (!dish) {
+        throw new CommerceError(404, 'DISH_NOT_FOUND', `Dish ${dishId} not found`);
+      }
+      if (!dish.restaurant.is_open) {
+        throw new CommerceError(
+          400,
+          'restaurant_closed',
+          `Restaurant ${dish.restaurant.name} is currently closed and cannot take orders`,
+        );
+      }
+      const violation = checkDishGuardrails(user, dish);
+      if (violation) {
+        throw new CommerceError(400, violation.code, violation.reason, {
+          dish_id: dish.id,
+          ...(violation.matched_allergens
+            ? { matched_allergens: violation.matched_allergens }
+            : {}),
+        });
+      }
+    }
+
+    if (quantity <= 0) {
+      const remaining = cart.items.filter((i: any) => i.dish_id !== dishId);
+      await bumpCartVersion(
+        tx,
+        cart,
+        expectedVersion,
+        remaining.length === 0 ? { restaurant_id: null, couponCode: null } : {},
+      );
+      await tx.cartItem.delete({ where: { id: existing.id } });
+    } else {
+      await bumpCartVersion(tx, cart, expectedVersion);
+      await tx.cartItem.update({
+        where: { id: existing.id },
+        data: { quantity },
       });
     }
-  } else {
-    await prisma.cartItem.update({
-      where: { id: existing.id },
-      data: { quantity },
-    });
-  }
+  });
 
   await invalidateConfirmations(userId);
   return getCart(userId);
 }
 
-export async function clearCart(userId: string) {
-  const cart = await prisma.cart.findUnique({ where: { userId } });
-  if (cart) {
-    await prisma.cartItem.deleteMany({ where: { cartId: cart.id } });
-    await prisma.cart.update({
-      where: { id: cart.id },
-      data: { restaurant_id: null },
-    });
+export async function removeFromCart(
+  userId: string,
+  dishId: string,
+  expectedVersion?: number,
+) {
+  return updateCartItemQuantity(userId, dishId, 0, expectedVersion);
+}
+
+export async function clearCart(userId: string, expectedVersion?: number) {
+  await runInTx(async (tx) => {
+    const cart = await tx.cart.findUnique({ where: { userId } });
+    if (cart) {
+      await bumpCartVersion(tx, cart, expectedVersion, {
+        restaurant_id: null,
+        couponCode: null,
+      });
+      await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+    }
+  });
+  await invalidateConfirmations(userId);
+  return getCart(userId);
+}
+
+export async function applyCouponToCart(
+  userId: string,
+  couponCode: string,
+  expectedVersion?: number,
+) {
+  const cart = await getCart(userId);
+  if (!cart.restaurant || cart.items.length === 0) {
+    throw new CommerceError(400, 'empty_cart', 'Your cart is empty');
   }
+  const couponRes = await validateAndComputeCoupon(
+    userId,
+    cart.subtotalAmount,
+    couponCode,
+  );
+  await runInTx(async (tx) => {
+    const current = await tx.cart.findUnique({ where: { userId } });
+    if (!current) throw new CommerceError(404, 'CART_NOT_FOUND', 'Cart not found');
+    await bumpCartVersion(tx, current, expectedVersion, {
+      couponCode: couponRes.couponCode,
+    });
+  });
+  await invalidateConfirmations(userId);
+  return getCart(userId);
+}
+
+export async function removeCouponFromCart(
+  userId: string,
+  expectedVersion?: number,
+) {
+  await runInTx(async (tx) => {
+    const current = await tx.cart.findUnique({ where: { userId } });
+    if (current) {
+      await bumpCartVersion(tx, current, expectedVersion, {
+        couponCode: null,
+      });
+    }
+  });
   await invalidateConfirmations(userId);
   return getCart(userId);
 }
@@ -817,16 +1075,21 @@ export async function previewOrder(
     });
   }
 
-  const subtotalAmount = cart.totalAmount;
+  const subtotalAmount = cart.subtotalAmount;
   let discountAmount = 0;
   let appliedCouponCode: string | null = null;
   let finalTotal = subtotalAmount;
 
-  if (couponCode && couponCode.trim()) {
+  const effectiveCouponCode =
+    couponCode !== undefined
+      ? couponCode.trim() || undefined
+      : (cart.couponCode ?? undefined);
+
+  if (effectiveCouponCode) {
     const couponResult = await validateAndComputeCoupon(
       userId,
       subtotalAmount,
-      couponCode,
+      effectiveCouponCode,
     );
     discountAmount = couponResult.discountAmount;
     appliedCouponCode = couponResult.couponCode;
@@ -988,7 +1251,7 @@ export async function placeOrder(
     });
   }
 
-  const subtotalAmount = cart.totalAmount;
+  const subtotalAmount = cart.subtotalAmount;
   let discountAmount = 0;
   let finalTotal = subtotalAmount;
   const appliedCouponCode = confirmation.couponCode ?? null;
@@ -1089,7 +1352,7 @@ export async function placeOrder(
     await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
     await tx.cart.update({
       where: { id: cart.id },
-      data: { restaurant_id: null },
+      data: { restaurant_id: null, couponCode: null },
     });
 
     return created;

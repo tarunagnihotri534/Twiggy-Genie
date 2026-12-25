@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useState, useRef, useEffect } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   ShoppingBag,
   Clock,
@@ -14,6 +14,9 @@ import {
   Wand2,
   Tag,
   X,
+  Flame,
+  ExternalLink,
+  Sparkles,
 } from 'lucide-react';
 import { SpotlightCard } from './ui/SpotlightCard';
 import { ShinyBadge } from './ui/ShinyBadge';
@@ -24,17 +27,36 @@ export interface CartItemData {
   name: string;
   veg_type: string;
   jain_friendly: boolean;
+  spice_level?: number;
+  allergens?: string[];
   price: number;
   quantity: number;
   lineTotal: number;
 }
 
 export interface CartData {
+  id?: string;
+  version?: number;
   restaurant_id: string | null;
-  restaurant: { id: string; name: string; city: string; is_open: boolean } | null;
+  restaurant: { id: string; name: string; city: string; cuisine?: string; is_open: boolean } | null;
   items: CartItemData[];
+  itemCount?: number;
+  subtotalAmount?: number;
+  couponCode?: string | null;
+  discountAmount?: number;
+  fees?: number;
   totalAmount: number;
   estimatedEtaMinutes: number;
+  budgetStatus?: {
+    limit: number | null;
+    total: number;
+    remaining: number | null;
+    exceeded: boolean;
+    nearLimit: boolean;
+    percentage: number | null;
+  };
+  requiresHighValueConfirmation?: boolean;
+  warnings?: string[];
 }
 
 export interface OrderData {
@@ -63,14 +85,18 @@ const EMPTY_PROMPTS = [
 
 interface CartPanelProps {
   cart: CartData | null;
+  cartLoading?: boolean;
   orders: OrderData[];
   activeBudget?: number | null;
+  agentHighlightedIds?: string[];
   onUpdateQty: (dishId: string, quantity: number, item?: CartItemData) => void;
   onClearCart: () => void;
   onQuickConfirm: () => void;
   onFixBudget?: () => void;
   onCancelOrder: (orderId: string) => void;
   onPromptClick?: (prompt: string) => void;
+  onBrowseRestaurants?: () => void;
+  onOpenRestaurantMenu?: (restaurantId: string) => void;
   hasPendingPreview: boolean;
   onReviewOrder?: (couponCode?: string) => void;
   appliedCoupon?: { code: string; discountAmount: number; finalTotal: number } | null;
@@ -81,14 +107,18 @@ interface CartPanelProps {
 
 export function CartPanel({
   cart,
+  cartLoading = false,
   orders,
   activeBudget,
+  agentHighlightedIds = [],
   onUpdateQty,
   onClearCart,
   onQuickConfirm,
   onFixBudget,
   onCancelOrder,
   onPromptClick,
+  onBrowseRestaurants,
+  onOpenRestaurantMenu,
   hasPendingPreview,
   onReviewOrder,
   appliedCoupon,
@@ -96,183 +126,342 @@ export function CartPanel({
   onApplyCoupon,
   onRemoveCoupon,
 }: CartPanelProps) {
+  const prefersReducedMotion = useReducedMotion();
   const [couponOpen, setCouponOpen] = useState(false);
   const [couponInput, setCouponInput] = useState('');
   const [couponError, setCouponError] = useState<string | null>(null);
   const [applyingCoupon, setApplyingCoupon] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const holdTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const holdDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopHold = () => {
+    if (holdDelayRef.current) clearTimeout(holdDelayRef.current);
+    if (holdTimerRef.current) clearInterval(holdTimerRef.current);
+    holdDelayRef.current = null;
+    holdTimerRef.current = null;
+  };
+
+  useEffect(() => () => stopHold(), []);
+
+  const startHold = (fn: () => void) => {
+    stopHold();
+    holdDelayRef.current = setTimeout(() => {
+      holdTimerRef.current = setInterval(fn, 130);
+    }, 380);
+  };
 
   const items = cart?.items ?? [];
-  const subtotal = cart?.totalAmount ?? 0;
-  const discount = appliedCoupon?.discountAmount ?? 0;
-  const total = Math.max(0, subtotal - discount);
-  const overBudget = Boolean(activeBudget && total > activeBudget);
-  const budgetPct = activeBudget
-    ? Math.min(100, Math.round((total / activeBudget) * 100))
+  const itemCount = cart?.itemCount ?? items.reduce((s, i) => s + i.quantity, 0);
+  const subtotal = cart?.subtotalAmount ?? items.reduce((s, i) => s + i.lineTotal, 0);
+  const serverCouponCode = cart?.couponCode ?? appliedCoupon?.code ?? null;
+  const discount = cart?.discountAmount ?? appliedCoupon?.discountAmount ?? 0;
+  const fees = cart?.fees ?? 0;
+  const total = cart?.couponCode !== undefined ? cart.totalAmount : Math.max(0, subtotal - discount + fees);
+  const effectiveLimit = activeBudget ?? cart?.budgetStatus?.limit ?? null;
+  const overBudget = Boolean(effectiveLimit && total > effectiveLimit);
+  const nearLimit = Boolean(effectiveLimit && !overBudget && total >= effectiveLimit * 0.8);
+  const budgetPct = effectiveLimit
+    ? Math.min(100, Math.round((total / effectiveLimit) * 100))
     : 0;
+  const restaurantClosed = Boolean(cart?.restaurant && !cart.restaurant.is_open);
+  const footerDisabled = items.length === 0 || overBudget || restaurantClosed;
+  const footerDisabledReason = restaurantClosed
+    ? 'Restaurant is currently closed'
+    : overBudget
+      ? `Over budget by ₹${total - (effectiveLimit ?? 0)}`
+      : null;
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto pr-0.5">
-      <SpotlightCard className="p-4">
-        <div className="mb-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)]">
+      <SpotlightCard className="rounded-xl p-4">
+        <div className="mb-3.5 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-fg)]">
               <ShoppingBag className="h-4 w-4" />
             </div>
-            <div>
-              <h2 className="text-sm font-semibold tracking-tight text-[var(--fg)]">
-                Live Cart
-              </h2>
-              <p className="text-[11px] text-[var(--fg-muted)]">
-                {cart?.restaurant ? cart.restaurant.name : 'No restaurant selected'}
-              </p>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold tracking-tight text-[var(--fg)]">
+                  Live Cart
+                </h2>
+                {itemCount > 0 && <ShinyBadge>{itemCount}</ShinyBadge>}
+              </div>
+              {cart?.restaurant ? (
+                onOpenRestaurantMenu ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenRestaurantMenu(cart.restaurant!.id)}
+                    className="inline-flex max-w-full items-center gap-1 truncate text-xs text-[var(--fg-muted)] underline-offset-2 hover:text-[var(--fg)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    title="Open restaurant menu"
+                  >
+                    <span className="truncate">{cart.restaurant.name}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </button>
+                ) : (
+                  <p className="truncate text-xs text-[var(--fg-muted)]">{cart.restaurant.name}</p>
+                )
+              ) : (
+                <p className="text-xs text-[var(--fg-muted)]">No restaurant selected</p>
+              )}
             </div>
           </div>
 
           {items.length > 0 && (
-            <button
-              type="button"
-              onClick={onClearCart}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
-            >
-              <Trash2 className="h-3 w-3" />
-              Clear
-            </button>
+            confirmClear ? (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmClear(false);
+                    onClearCart();
+                  }}
+                  className="rounded-lg bg-red-500/20 px-2 py-1 text-xs font-semibold text-red-400 hover:bg-red-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                >
+                  Clear?
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(false)}
+                  className="rounded-lg border border-[var(--border)] px-2 py-1 text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                >
+                  No
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClear(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Clear
+              </button>
+            )
           )}
         </div>
 
         {/* Running Budget Bar */}
-        {activeBudget && activeBudget > 0 && (
+        {effectiveLimit && effectiveLimit > 0 && (
           <div className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5">
-            <div className="mb-1.5 flex items-center justify-between text-[11px]">
-              <span className="text-[var(--fg-muted)]">Session budget</span>
+            <div className="mb-1.5 flex items-center justify-between text-xs">
+              <span className="text-[var(--fg-muted)]">Budget</span>
               <span
                 className={`font-mono font-semibold ${
-                  overBudget ? 'text-red-400' : 'text-[var(--fg)]'
+                  overBudget
+                    ? 'text-red-400'
+                    : nearLimit
+                      ? 'text-amber-400'
+                      : 'text-[var(--fg)]'
                 }`}
               >
-                ₹{total} of ₹{activeBudget}
+                ₹{total} of ₹{effectiveLimit}
+                {!overBudget && ` (₹${effectiveLimit - total} left)`}
               </span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
               <motion.div
                 className={`h-full ${
-                  overBudget ? 'bg-red-500' : 'bg-[var(--accent)]'
+                  overBudget
+                    ? 'bg-red-500'
+                    : nearLimit
+                      ? 'bg-amber-400'
+                      : 'bg-[var(--accent)]'
                 }`}
                 initial={false}
                 animate={{ width: `${budgetPct}%` }}
-                transition={{ duration: 0.2 }}
+                transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
               />
             </div>
             {overBudget && onFixBudget && (
-              <div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-red-300">
-                <span>Over budget by ₹{total - activeBudget}</span>
+              <div className="mt-2 flex items-center justify-between gap-2 text-xs text-red-400">
+                <span>Over budget by ₹{total - effectiveLimit}</span>
                 <button
                   type="button"
                   onClick={onFixBudget}
                   className="inline-flex items-center gap-1 rounded-lg border border-red-400/40 bg-red-500/20 px-2 py-0.5 font-semibold text-red-200 hover:bg-red-500/30"
                 >
-                  <Wand2 className="h-2.5 w-2.5" />
-                  Fix budget
+                  <Wand2 className="h-3 w-3" />
+                  Suggest swap
                 </button>
               </div>
             )}
           </div>
         )}
 
-        {items.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--border)] px-3 py-7 text-center">
-            <p className="text-xs text-[var(--fg-muted)]">Your cart is empty.</p>
-            <p className="mt-1 text-[11px] text-[var(--fg-subtle)]">
-              Try asking Genie:
+        {cartLoading && !cart ? (
+          <div className="space-y-2.5" aria-label="Loading cart">
+            <div className="h-16 animate-pulse rounded-xl bg-[var(--bg)]" />
+            <div className="h-16 animate-pulse rounded-xl bg-[var(--bg)]" />
+          </div>
+        ) : items.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[var(--border)] px-3 py-6 text-center">
+            <div className="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--bg)] text-[var(--fg-muted)]">
+              <ShoppingBag className="h-5 w-5" />
+            </div>
+            <p className="text-sm font-medium text-[var(--fg)]">Your cart is empty</p>
+            <p className="mt-1 text-xs text-[var(--fg-muted)]">
+              Ask Genie or browse restaurants to add dishes.
             </p>
             {onPromptClick && (
-              <div className="mt-2.5 flex flex-wrap justify-center gap-1.5">
+              <div className="mt-3 flex flex-wrap justify-center gap-1.5">
                 {EMPTY_PROMPTS.map((p) => (
                   <button
                     key={p}
                     type="button"
                     onClick={() => onPromptClick(p)}
-                    className="rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[10px] text-[var(--fg)] hover:border-[var(--border-strong)]"
+                    className="rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 py-1 text-xs text-[var(--fg)] hover:border-[var(--border-strong)]"
                   >
                     {p}
                   </button>
                 ))}
               </div>
             )}
+            {onBrowseRestaurants && (
+              <button
+                type="button"
+                onClick={onBrowseRestaurants}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90"
+              >
+                Browse restaurants
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-2.5">
             <AnimatePresence initial={false}>
-              {items.map((item) => (
-                <motion.div
-                  key={item.dish_id}
-                  layout
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5 pr-2">
-                    <DishIcon name={item.name} size={32} />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`h-2 w-2 shrink-0 rounded-full ${
-                            item.veg_type === 'veg'
-                              ? 'bg-emerald-400'
-                              : 'border border-[var(--fg-muted)] bg-transparent'
-                          }`}
-                          title={item.veg_type}
-                        />
-                        <span className="truncate text-xs font-medium text-[var(--fg)]">
-                          {item.name}
-                        </span>
+              {items.map((item) => {
+                const isGenieUpdated = agentHighlightedIds.includes(item.dish_id);
+                const spice = item.spice_level ?? 0;
+                return (
+                  <motion.div
+                    key={item.dish_id}
+                    layout={!prefersReducedMotion}
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === '+' || e.key === '=') {
+                        e.preventDefault();
+                        if (item.quantity < 20) onUpdateQty(item.dish_id, item.quantity + 1, item);
+                      } else if (e.key === '-') {
+                        e.preventDefault();
+                        onUpdateQty(item.dish_id, item.quantity - 1, item);
+                      }
+                    }}
+                    className={`rounded-xl border px-3 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      isGenieUpdated
+                        ? 'border-amber-500/40 bg-amber-500/10'
+                        : 'border-[var(--border)] bg-[var(--bg)]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <DishIcon name={item.name} size={32} />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border ${
+                                item.veg_type === 'veg'
+                                  ? 'border-emerald-500'
+                                  : 'border-red-500'
+                              }`}
+                              title={item.veg_type}
+                            >
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  item.veg_type === 'veg' ? 'bg-emerald-500' : 'bg-red-500'
+                                }`}
+                              />
+                            </span>
+                            <span className="truncate text-sm font-medium text-[var(--fg)]">
+                              {item.name}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[var(--fg-muted)]">
+                            <span>₹{item.price} each</span>
+                            {spice > 0 && (
+                              <span className="inline-flex items-center text-orange-400" title={`Spice ${spice}/5`}>
+                                {Array.from({ length: Math.min(3, spice) }).map((_, idx) => (
+                                  <Flame key={idx} className="h-3 w-3" />
+                                ))}
+                              </span>
+                            )}
+                            {isGenieUpdated && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                <Sparkles className="h-2.5 w-2.5" />
+                                Updated by Genie
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
-                        ₹{item.price} × {item.quantity} = ₹{item.lineTotal}
-                      </div>
-                    </div>
-                  </div>
 
-                  <div className="flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateQty(item.dish_id, item.quantity - 1, item)}
-                      className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
-                      aria-label="Decrease quantity"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <motion.span
-                      key={item.quantity}
-                      initial={{ scale: 1.25 }}
-                      animate={{ scale: 1 }}
-                      className="min-w-[18px] text-center text-xs font-medium text-[var(--fg)]"
-                    >
-                      {item.quantity}
-                    </motion.span>
-                    <button
-                      type="button"
-                      disabled={item.quantity >= 20}
-                      onClick={() => onUpdateQty(item.dish_id, Math.min(20, item.quantity + 1), item)}
-                      className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)] disabled:opacity-30"
-                      aria-label="Increase quantity"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
-                </motion.div>
-              ))}
+                      <button
+                        type="button"
+                        onClick={() => onUpdateQty(item.dish_id, 0, item)}
+                        aria-label={`Remove ${item.name}`}
+                        className="rounded p-1 text-[var(--fg-subtle)] hover:bg-[var(--surface-2)] hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between">
+                      <div className="flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateQty(item.dish_id, item.quantity - 1, item)}
+                          onPointerDown={() =>
+                            startHold(() => onUpdateQty(item.dish_id, Math.max(0, item.quantity - 1), item))
+                          }
+                          onPointerUp={stopHold}
+                          onPointerLeave={stopHold}
+                          className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                          aria-label={`Decrease ${item.name} quantity`}
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="min-w-[22px] text-center text-sm font-medium text-[var(--fg)]">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={item.quantity >= 20}
+                          onClick={() =>
+                            onUpdateQty(item.dish_id, Math.min(20, item.quantity + 1), item)
+                          }
+                          onPointerDown={() =>
+                            startHold(() =>
+                              onUpdateQty(item.dish_id, Math.min(20, item.quantity + 1), item),
+                            )
+                          }
+                          onPointerUp={stopHold}
+                          onPointerLeave={stopHold}
+                          className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)] disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                          aria-label={`Increase ${item.name} quantity`}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <span className="font-mono text-sm font-semibold text-[var(--fg)]">
+                        ₹{item.lineTotal}
+                      </span>
+                    </div>
+                  </motion.div>
+                );
+              })}
             </AnimatePresence>
 
             {/* Collapsible Coupon Box */}
             {onApplyCoupon && (
               <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs">
-                {appliedCoupon ? (
+                {serverCouponCode && discount > 0 ? (
                   <div className="flex items-center justify-between gap-2 text-emerald-400">
                     <span className="inline-flex items-center gap-1.5 font-medium">
                       <Tag className="h-3.5 w-3.5" />
-                      {appliedCoupon.code} applied (saved ₹{appliedCoupon.discountAmount})
+                      {serverCouponCode} applied (saved ₹{discount})
                     </span>
                     {onRemoveCoupon && (
                       <button
@@ -293,10 +482,10 @@ export function CartPanel({
                     <button
                       type="button"
                       onClick={() => setCouponOpen((v) => !v)}
-                      className="flex w-full items-center justify-between text-[11px] font-medium text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                      className="flex w-full items-center justify-between text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)]"
                     >
                       <span className="inline-flex items-center gap-1.5">
-                        <Tag className="h-3 w-3" />
+                        <Tag className="h-3.5 w-3.5" />
                         Have a coupon?
                       </span>
                       <span>{couponOpen ? 'Hide' : 'Apply'}</span>
@@ -310,7 +499,7 @@ export function CartPanel({
                             value={couponInput}
                             onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
                             placeholder="e.g. WELCOME50"
-                            className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--fg)] focus:border-[var(--border-strong)] focus:outline-none"
+                            className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-xs text-[var(--fg)] focus:border-[var(--border-strong)] focus:outline-none"
                           />
                           <button
                             type="button"
@@ -322,14 +511,14 @@ export function CartPanel({
                               if (!res.ok) setCouponError(res.error ?? 'Invalid coupon');
                               setApplyingCoupon(false);
                             }}
-                            className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent-fg)] disabled:opacity-40"
+                            className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] disabled:opacity-40"
                           >
                             {applyingCoupon ? '...' : 'Apply'}
                           </button>
                         </div>
 
                         {couponError && (
-                          <p className="text-[11px] text-red-400">{couponError}</p>
+                          <p className="text-xs text-red-400">{couponError}</p>
                         )}
 
                         {applicableCoupons.length > 0 && (
@@ -346,7 +535,7 @@ export function CartPanel({
                                   if (!res.ok) setCouponError(res.error ?? 'Invalid coupon');
                                   setApplyingCoupon(false);
                                 }}
-                                className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg)] hover:border-[var(--border-strong)]"
+                                className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 font-mono text-xs text-[var(--fg)] hover:border-[var(--border-strong)]"
                               >
                                 {c.code} (-₹{c.estimatedDiscount})
                               </button>
@@ -371,15 +560,30 @@ export function CartPanel({
                 </span>
               </div>
 
+              <div className="flex items-center justify-between text-xs text-[var(--fg-muted)]">
+                <span>Subtotal</span>
+                <span className="font-mono">₹{subtotal}</span>
+              </div>
+
               {discount > 0 && (
                 <div className="flex items-center justify-between text-xs text-emerald-400">
-                  <span>Discount ({appliedCoupon?.code})</span>
+                  <span>Discount ({serverCouponCode})</span>
                   <span className="font-mono">-₹{discount}</span>
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-sm font-semibold text-[var(--fg)]">
-                <span>Total</span>
+              {fees > 0 && (
+                <div className="flex items-center justify-between text-xs text-[var(--fg-muted)]">
+                  <span>Fees</span>
+                  <span className="font-mono">₹{fees}</span>
+                </div>
+              )}
+
+              <div
+                aria-live="polite"
+                className="flex items-center justify-between text-sm font-semibold text-[var(--fg)]"
+              >
+                <span>Payable Total</span>
                 <span className="font-mono">
                   {discount > 0 && (
                     <span className="mr-1.5 text-xs font-normal text-[var(--fg-muted)] line-through">
@@ -391,7 +595,7 @@ export function CartPanel({
               </div>
 
               {total > 2000 && (
-                <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+                <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-200">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>
                     Total exceeds ₹2,000. Server requires extra explicit confirmation before placing.
@@ -399,22 +603,26 @@ export function CartPanel({
                 </div>
               )}
 
+              {footerDisabledReason && (
+                <p className="text-xs text-red-400">{footerDisabledReason}</p>
+              )}
+
               {hasPendingPreview ? (
-                <motion.button
-                  whileHover={{ scale: 1.01 }}
-                  whileTap={{ scale: 0.99 }}
+                <button
                   type="button"
+                  disabled={footerDisabled}
                   onClick={onQuickConfirm}
-                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-semibold text-[var(--accent-fg)] transition hover:opacity-90"
+                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-fg)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <Check className="h-3.5 w-3.5" />
+                  <Check className="h-4 w-4" />
                   Confirm Order (&ldquo;Yes&rdquo;)
-                </motion.button>
+                </button>
               ) : onReviewOrder ? (
                 <button
                   type="button"
-                  onClick={() => onReviewOrder(appliedCoupon?.code)}
-                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-semibold text-[var(--accent-fg)] transition hover:opacity-90"
+                  disabled={footerDisabled}
+                  onClick={() => onReviewOrder(serverCouponCode ?? undefined)}
+                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-fg)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Review order (₹{total})
                 </button>

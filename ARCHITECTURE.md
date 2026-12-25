@@ -173,7 +173,8 @@ sequenceDiagram
 - **Ask vs. Act Rules:**
   - *Ask 1 clarifying question:* When the request lacks actionable constraints (e.g., `"something nice"`, `"surprise me"`), the agent asks one concise question instead of adding random items.
   - *Act immediately:* When constraints are clear (e.g., `"Spicy veg under ₹300"`), it searches, inspects the menu, adds a single safe item (`quantity: 1` unless asked for more), and calls `preview_order`.
-- **Multi-Turn Edits:** On `"make it two"` or `"swap for something less spicy"`, the agent inspects the cart with `view_cart` and updates via MCP tools.
+- **Single Cart Layer & Sync:** All UI buttons (`GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/:dish_id`, `DELETE /api/cart/items/:dish_id`, `DELETE /api/cart`, `POST /api/cart/coupon`, `DELETE /api/cart/coupon`) and MCP tools (`add_to_cart`, `view_cart`, `update_cart_item`, `remove_from_cart`, `clear_cart`, `apply_coupon`, `remove_coupon`) call the exact same transactional functions in `apps/server/src/services/commerce.ts`. Optimistic concurrency (`Cart.version`) prevents stale-tab or rapid-click races (`409 cart_conflict`), every cart mutation invalidates earlier `OrderConfirmation` rows, and `ChatWorkspace.tsx` refreshes from `/api/cart` on load, window focus, `BroadcastChannel`, and every completed MCP tool call while sending a compact `[CURRENT_CART_STATE]` snapshot to `/api/chat`.
+- **Multi-Turn Edits:** On `"make it two"`, `"remove the biryani"`, or `"start over"`, the agent uses `update_cart_item`, `remove_from_cart`, or `clear_cart` directly. If the cart changed after a preview and the user replies `"yes"`, `/api/chat` generates a fresh `preview_order` card (`"Your cart changed, here is the updated preview"`).
 - **Contextual Suggestions:** On open-ended prompts (`"what should I eat"`, `"suggest something"`, `"kuch suggest karo"`, `"kya khaun"`), Genie calls `get_suggestions`, while `ChatWorkspace.tsx` asynchronously loads `GET /api/suggestions` on mount to render a non-blocking context chip above the input and 3 empty-state suggestion cards with reason lines and one-tap Add buttons.
 - **Code-Level `"yes"` Gate & Hinglish:** In `route.ts`, `place_order` execution is blocked in TypeScript code unless `extractLatestPreviewState(messages).hasPreview` is `true` AND `isExplicitYes(lastUserText)` matches an unambiguous affirmative (`"yes"`, `"confirm"`, `"haan"`, `"haanji"`, `"kar do"`, `"theek hai"`, never questions or `"maybe"`).
 
@@ -235,6 +236,5 @@ flowchart TB
 
 - **No Secrets in Repo:** `.env` and `apps/web/.env.local` are gitignored; `.env.example` contains placeholders only.
 - **Known Gaps:**
-  - MCP tool surface exposes `add_to_cart` without `remove_from_cart` (cart edits/clears are available over REST).
   - Render free tier exhibits ~45–60s cold starts when idle unless kept warm via `/health` pings.
   - Default dev fallback JWT secret exists only when `NODE_ENV !== 'production'`; production requires `JWT_SECRET` to be set.
