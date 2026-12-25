@@ -36,7 +36,8 @@ Rules:
 6. If add_to_cart returns different_restaurant_cart, STOP—do NOT call preview_order; ask the user in plain words if they want to clear the current cart and start a new one.
 7. Always call preview_order and wait for explicit "yes" before place_order. If total > ₹2,000, warn and require high_value_confirmed: true.
 8. When the user asks "what should I eat", "suggest something", "kuch suggest karo", "kya khaun", or similar open-ended food suggestions, call get_suggestions and present the picks with their reasons.
-9. Reply concisely in the user's language (English or Hinglish).`;
+9. When the user asks for "the usual", "same as last time", or "wahi jo pichli baar", call get_usual_orders then reorder_from_past(order_id), explain any skipped items with reasons, and call preview_order (never place_order without "yes").
+10. Reply concisely in the user's language (English or Hinglish).`;
 
 export async function POST(req: Request) {
   const reqStart = Date.now();

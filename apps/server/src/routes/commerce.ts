@@ -8,7 +8,7 @@ import {
 import { requireAuth, AuthenticatedRequest } from '../middleware/auth';
 import {
   CommerceError,
-  searchRestaurants,
+  searchRestaurantsWithSummary,
   getRestaurantMenu,
   getCart,
   addToCart,
@@ -19,10 +19,127 @@ import {
   listOrders,
   trackOrder,
   cancelOrder,
+  getUsualOrders,
+  reorderFromPast,
 } from '../services/commerce';
 import { getSuggestions } from '../services/suggestions';
+import { signStreamToken, verifyStreamToken } from '../lib/jwt';
+import { prisma } from '../lib/prisma';
+import { calculateOrderStatus } from '../services/orderStatus';
 
 export const commerceRouter = Router();
+
+// SSE live tracking stream (authenticated via short-lived signed stream_token)
+commerceRouter.get('/orders/:id/stream', async (req, res) => {
+  const orderId = String(req.params.id);
+  const rawToken = typeof req.query.stream_token === 'string' ? req.query.stream_token : '';
+
+  if (!rawToken) {
+    res.status(401).json({ error: 'Missing stream_token' });
+    return;
+  }
+
+  let decoded: { userId: string; orderId: string };
+  try {
+    decoded = verifyStreamToken(rawToken);
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired stream_token' });
+    return;
+  }
+
+  if (decoded.orderId !== orderId) {
+    res.status(403).json({ error: 'Stream token does not match this order' });
+    return;
+  }
+
+  let initialOrder: Awaited<ReturnType<typeof trackOrder>>;
+  try {
+    initialOrder = await trackOrder(decoded.userId, orderId);
+  } catch (err) {
+    if (err instanceof CommerceError) {
+      res.status(err.statusCode).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(500).json({ error: 'Failed to load order' });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let lastStatus = initialOrder.status;
+  let closed = false;
+
+  const sendStatus = (payload: Record<string, unknown>) => {
+    if (closed) return;
+    res.write(`event: status\ndata: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  sendStatus({
+    id: initialOrder.id,
+    status: initialOrder.status,
+    placedAt: initialOrder.placedAt.toISOString(),
+    etaMinutes: initialOrder.etaMinutes,
+    cancelled: initialOrder.cancelled,
+  });
+
+  if (lastStatus === 'DELIVERED' || lastStatus === 'CANCELLED') {
+    closed = true;
+    res.end();
+    return;
+  }
+
+  const pollInterval = setInterval(async () => {
+    if (closed) return;
+    try {
+      const latest = await prisma.order.findFirst({
+        where: { id: orderId, userId: decoded.userId },
+        select: { id: true, placedAt: true, etaMinutes: true, cancelled: true },
+      });
+      if (!latest) {
+        closed = true;
+        clearInterval(pollInterval);
+        clearInterval(heartbeatInterval);
+        res.end();
+        return;
+      }
+      const nextStatus = calculateOrderStatus(latest.placedAt, latest.etaMinutes, latest.cancelled);
+      if (nextStatus !== lastStatus) {
+        lastStatus = nextStatus;
+        sendStatus({
+          id: latest.id,
+          status: nextStatus,
+          placedAt: latest.placedAt.toISOString(),
+          etaMinutes: latest.etaMinutes,
+          cancelled: latest.cancelled,
+        });
+        if (nextStatus === 'DELIVERED' || nextStatus === 'CANCELLED') {
+          closed = true;
+          clearInterval(pollInterval);
+          clearInterval(heartbeatInterval);
+          res.end();
+        }
+      }
+    } catch {
+      // Keep stream alive across transient DB hiccups
+    }
+  }, 2000);
+
+  const heartbeatInterval = setInterval(() => {
+    if (!closed) {
+      res.write(': heartbeat\n\n');
+    }
+  }, 15000);
+
+  req.on('close', () => {
+    closed = true;
+    clearInterval(pollInterval);
+    clearInterval(heartbeatInterval);
+  });
+});
 
 commerceRouter.use(requireAuth);
 
@@ -62,8 +179,8 @@ commerceRouter.get('/restaurants', async (req: AuthenticatedRequest, res) => {
     return;
   }
   try {
-    const restaurants = await searchRestaurants(req.userId!, parsed.data);
-    res.json({ restaurants });
+    const data = await searchRestaurantsWithSummary(req.userId!, parsed.data);
+    res.json(data);
   } catch (err) {
     handleError(res, err);
   }
@@ -172,6 +289,34 @@ commerceRouter.get('/orders/:id', async (req: AuthenticatedRequest, res) => {
   try {
     const order = await trackOrder(req.userId!, String(req.params.id));
     res.json({ order });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+commerceRouter.get('/usual-orders', async (req: AuthenticatedRequest, res) => {
+  try {
+    const usual_orders = await getUsualOrders(req.userId!);
+    res.json({ usual_orders });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+commerceRouter.post('/orders/:id/reorder', async (req: AuthenticatedRequest, res) => {
+  try {
+    const result = await reorderFromPast(req.userId!, String(req.params.id));
+    res.json(result);
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+commerceRouter.post('/orders/:id/stream-token', async (req: AuthenticatedRequest, res) => {
+  try {
+    const order = await trackOrder(req.userId!, String(req.params.id));
+    const streamToken = signStreamToken(req.userId!, order.id);
+    res.json({ streamToken, expiresInSeconds: 900 });
   } catch (err) {
     handleError(res, err);
   }

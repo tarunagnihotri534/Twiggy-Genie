@@ -5,7 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { requireAuth, AuthenticatedRequest } from '../middleware/auth';
 import {
   CommerceError,
-  searchRestaurants,
+  searchRestaurantsWithSummary,
   getRestaurantMenu,
   addToCart,
   getCart,
@@ -13,8 +13,23 @@ import {
   placeOrder,
   trackOrder,
   cancelOrder,
+  getUsualOrders,
+  reorderFromPast,
 } from '../services/commerce';
 import { getSuggestions } from '../services/suggestions';
+
+const HiddenSummaryOutput = z.object({
+  total_hidden: z.number(),
+  summary_text: z.string(),
+  by_reason: z.array(
+    z.object({
+      reason: z.enum(['allergen', 'diet', 'over_budget', 'restaurant_closed', 'too_slow']),
+      label: z.string(),
+      count: z.number(),
+      examples: z.array(z.string()),
+    }),
+  ),
+});
 
 const RestaurantSummaryOutput = z.object({
   id: z.string(),
@@ -234,12 +249,13 @@ export function createMcpServerForUser(userId: string): McpServer {
       },
       outputSchema: {
         restaurants: z.array(RestaurantSummaryOutput),
+        hidden_summary: HiddenSummaryOutput,
       },
     },
     async (args) =>
-      runLoggedTool('search_restaurants', userId, async () => ({
-        restaurants: await searchRestaurants(userId, args),
-      })),
+      runLoggedTool('search_restaurants', userId, () =>
+        searchRestaurantsWithSummary(userId, args),
+      ),
   );
 
   server.registerTool(
@@ -267,6 +283,7 @@ export function createMcpServerForUser(userId: string): McpServer {
           rating: z.number(),
         }),
         dishes: z.array(DishOutput),
+        hidden_summary: HiddenSummaryOutput,
       },
     },
     async ({ restaurant_id, ...filters }) =>
@@ -452,6 +469,71 @@ export function createMcpServerForUser(userId: string): McpServer {
       runLoggedTool('get_suggestions', userId, async () =>
         getSuggestions(userId, { city, maxBudget: max_budget }),
       ),
+  );
+
+  server.registerTool(
+    'get_usual_orders',
+    {
+      description:
+        'Get up to 3 of the user’s most frequent (or most recent) non-cancelled past orders.',
+      inputSchema: {},
+      outputSchema: {
+        usual_orders: z.array(
+          z.object({
+            order_id: z.string(),
+            restaurant_id: z.string(),
+            restaurant_name: z.string(),
+            items: z.array(
+              z.object({
+                dish_id: z.string(),
+                name: z.string(),
+                price: z.number(),
+                quantity: z.number(),
+              }),
+            ),
+            totalAmount: z.number(),
+            lastOrderedAt: z.string(),
+            timesOrdered: z.number(),
+          }),
+        ),
+      },
+    },
+    async () =>
+      runLoggedTool('get_usual_orders', userId, async () => ({
+        usual_orders: await getUsualOrders(userId),
+      })),
+  );
+
+  server.registerTool(
+    'reorder_from_past',
+    {
+      description:
+        'Rebuild the cart from a past order_id of the same user, re-running every allergen, diet, budget, open-restaurant, and same-restaurant check. Never places the order.',
+      inputSchema: {
+        order_id: z.string().min(1).max(64).describe('Past Order ID to reorder from'),
+      },
+      outputSchema: {
+        cart: CartOutput,
+        added: z.array(
+          z.object({
+            dish_id: z.string(),
+            name: z.string(),
+            quantity: z.number(),
+            price: z.number(),
+          }),
+        ),
+        skipped: z.array(
+          z.object({
+            dish_id: z.string(),
+            name: z.string(),
+            code: z.string(),
+            reason: z.string(),
+          }),
+        ),
+      },
+    },
+    async ({ order_id }) =>
+      runLoggedTool('reorder_from_past', userId, () => reorderFromPast(userId, order_id)),
   );
 
   return server;

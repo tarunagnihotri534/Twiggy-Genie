@@ -55,6 +55,9 @@ Twiggy Genie pairs a seeded 120-restaurant, 3,000-dish Postgres database with a 
 | **Bonus: Hinglish** | Understands and replies in Hinglish; strict `"haan"` confirmation | **Partial** | `isExplicitYes()` handles `"haan"` / `"haanji"` / `"kar do"` and text chat replies in Hinglish; dedicated Hinglish eval suite not yet added. |
 | **Bonus: Voice** | Browser Web Speech API voice input and output | **Done** | Pulsing mic with live interim transcript, TTS playback with **Stop Speaking**, and text chat fallback. |
 | **Bonus: Time & Weather Suggestions** | `get_suggestions` MCP tool + UI chip & empty-state cards | **Done** | Uses `Asia/Kolkata` time slot + Open-Meteo weather (2s timeout, 10m cache, time-of-day fallback) with full diet/allergen/budget guardrails. |
+| **G2: Preference Memory** | `get_usual_orders` & `reorder_from_past` + `"Your usual"` UI card | **Done** | Returns up to 3 frequent/recent non-cancelled orders; `reorder_from_past` re-checks all guardrails & never places orders. |
+| **G3: Live SSE Tracking** | `GET /api/orders/:id/stream` (short-lived token) + live chat stepper | **Done** | Timestamp-driven SSE with 15s heartbeats, `X-Accel-Buffering: no`, auto-reconnect, and 5s polling fallback. |
+| **What Genie Hid For You** | `hidden_summary` on `search_restaurants` & `get_menu` + expandable UI chip | **Done** | Read-only counts and up to 5 dish name examples per reason (`allergen`, `diet`, `over_budget`, `restaurant_closed`, `too_slow`). |
 
 ---
 
@@ -157,6 +160,8 @@ Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the tok
 | `track_order` | Get live elapsed-time status for user's order | `order_id` | `order` (`status`, `placedAt`, `etaMinutes`) | `ORDER_NOT_FOUND`, `database_unavailable` |
 | `cancel_order` | Cancel an order before `OUT_FOR_DELIVERY` | `order_id` | `order` (`status: "CANCELLED"`) | `ORDER_NOT_FOUND`, `ALREADY_CANCELLED`, `CANNOT_CANCEL` |
 | `get_suggestions` | Time-of-day & weather-aware dish suggestions filtered by user profile | `city?`, `max_budget?` | `context` (`summaryChip`, `weather`, `weatherFallback`), `suggestions[]` (`reason`, `estimated_eta_minutes`, `description_untrusted`) | `USER_NOT_FOUND`, `database_unavailable` |
+| `get_usual_orders` | Get up to 3 most frequent/recent non-cancelled past orders | `{}` | `usual_orders[]` (`order_id`, `restaurant_name`, `items[]`, `totalAmount`, `timesOrdered`) | `USER_NOT_FOUND`, `database_unavailable` |
+| `reorder_from_past` | Rebuild cart from a past order, re-running all guardrails | `order_id` | `cart`, `added[]`, `skipped[]` (`code`, `reason`) | `ORDER_NOT_FOUND`, `database_unavailable` |
 
 ---
 

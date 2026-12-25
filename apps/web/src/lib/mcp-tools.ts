@@ -318,6 +318,7 @@ export async function createMcpToolSet(
             eta: r.estimated_eta_minutes,
             safe_dishes_count: r.safe_dishes_count,
           })),
+          hidden_summary: raw.hidden_summary,
         };
       },
     }),
@@ -349,6 +350,7 @@ export async function createMcpToolSet(
             ? { id: raw.restaurant.id, name: raw.restaurant.name, is_open: raw.restaurant.is_open }
             : undefined,
           dishes: compactDishes,
+          hidden_summary: raw.hidden_summary,
         };
       },
     }),
@@ -451,6 +453,22 @@ export async function createMcpToolSet(
           ...(effectiveMaxBudget ? { max_budget: effectiveMaxBudget } : {}),
         });
       },
+    }),
+
+    get_usual_orders: tool({
+      description:
+        'Get up to 3 of the user’s most frequent or recent non-cancelled past orders.',
+      inputSchema: z.object({}),
+      execute: async () => callMcp('get_usual_orders', {}),
+    }),
+
+    reorder_from_past: tool({
+      description:
+        'Rebuild the cart from a past order_id, re-running all allergen, diet, budget, and restaurant checks. Never places the order.',
+      inputSchema: z.object({
+        order_id: z.string().min(1),
+      }),
+      execute: async (args) => callMcp('reorder_from_past', args),
     }),
   };
 

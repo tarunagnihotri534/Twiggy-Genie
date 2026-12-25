@@ -26,3 +26,31 @@ export function verifyUserToken(token: string): TokenPayload {
   }
   return { userId: String(decoded.userId) };
 }
+
+export interface StreamTokenPayload {
+  userId: string;
+  orderId: string;
+}
+
+export function signStreamToken(userId: string, orderId: string): string {
+  return jwt.sign({ userId, orderId, purpose: 'order_stream' }, getJwtSecret(), {
+    expiresIn: '15m',
+  });
+}
+
+export function verifyStreamToken(token: string): StreamTokenPayload {
+  const decoded = jwt.verify(token, getJwtSecret());
+  if (
+    typeof decoded !== 'object' ||
+    decoded === null ||
+    !('userId' in decoded) ||
+    !('orderId' in decoded) ||
+    (decoded as Record<string, unknown>).purpose !== 'order_stream'
+  ) {
+    throw new Error('Invalid stream token payload');
+  }
+  return {
+    userId: String((decoded as Record<string, unknown>).userId),
+    orderId: String((decoded as Record<string, unknown>).orderId),
+  };
+}

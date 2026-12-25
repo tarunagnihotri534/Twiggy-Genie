@@ -199,6 +199,174 @@ export async function searchRestaurants(
   return results;
 }
 
+export type HiddenReasonKey =
+  | 'allergen'
+  | 'diet'
+  | 'over_budget'
+  | 'restaurant_closed'
+  | 'too_slow';
+
+export interface HiddenReasonBucket {
+  reason: HiddenReasonKey;
+  label: string;
+  count: number;
+  examples: string[];
+}
+
+export interface HiddenSummary {
+  total_hidden: number;
+  summary_text: string;
+  by_reason: HiddenReasonBucket[];
+}
+
+function createEmptyHiddenBuckets(): Record<
+  HiddenReasonKey,
+  { label: string; count: number; examples: string[] }
+> {
+  return {
+    allergen: { label: 'contain allergen', count: 0, examples: [] },
+    diet: { label: 'violate diet', count: 0, examples: [] },
+    over_budget: { label: 'over budget', count: 0, examples: [] },
+    restaurant_closed: { label: 'restaurant closed', count: 0, examples: [] },
+    too_slow: { label: 'too slow', count: 0, examples: [] },
+  };
+}
+
+function recordHidden(
+  buckets: Record<HiddenReasonKey, { label: string; count: number; examples: string[] }>,
+  key: HiddenReasonKey,
+  dishName: string,
+  detailLabel?: string,
+) {
+  const b = buckets[key];
+  b.count += 1;
+  if (detailLabel && key === 'allergen' && b.count === 1) {
+    b.label = detailLabel;
+  }
+  const cleanName = sanitizeUntrustedText(dishName);
+  if (cleanName && b.examples.length < 5 && !b.examples.includes(cleanName)) {
+    b.examples.push(cleanName);
+  }
+}
+
+function finalizeHiddenSummary(
+  buckets: Record<HiddenReasonKey, { label: string; count: number; examples: string[] }>,
+  totalHidden: number,
+): HiddenSummary {
+  const by_reason: HiddenReasonBucket[] = (Object.keys(buckets) as HiddenReasonKey[])
+    .filter((k) => buckets[k].count > 0)
+    .map((k) => ({
+      reason: k,
+      label: buckets[k].label,
+      count: buckets[k].count,
+      examples: buckets[k].examples,
+    }));
+
+  const summary_text =
+    totalHidden > 0
+      ? `Hid ${totalHidden} dish${totalHidden === 1 ? '' : 'es'}: ${by_reason
+          .map((b) => `${b.count} ${b.label}`)
+          .join(', ')}`
+      : 'All dishes match your guardrails';
+
+  return { total_hidden: totalHidden, summary_text, by_reason };
+}
+
+export async function searchRestaurantsWithSummary(
+  userId: string,
+  filters: SearchRestaurantsQuery,
+) {
+  const userLoc = await getUserProfile(userId);
+  const targetCity = filters.city ?? userLoc.city;
+  const effectiveBudget =
+    filters.maxPrice !== undefined && userLoc.defaultBudget !== null
+      ? Math.min(filters.maxPrice, userLoc.defaultBudget)
+      : (filters.maxPrice ?? userLoc.defaultBudget ?? null);
+
+  const restaurants = await searchRestaurants(userId, filters);
+
+  // Compute compact hidden_summary across the city/filtered restaurants
+  const catalogue = await getCatalogue();
+  const cityRestaurants = catalogue
+    ? catalogue.restaurants
+        .filter((r) => {
+          if (r.city.toLowerCase() !== targetCity.toLowerCase()) return false;
+          if (filters.cuisine && r.cuisine.toLowerCase() !== filters.cuisine.toLowerCase())
+            return false;
+          if (filters.query) {
+            const q = filters.query.toLowerCase();
+            if (!r.name.toLowerCase().includes(q) && !r.cuisine.toLowerCase().includes(q))
+              return false;
+          }
+          return true;
+        })
+        .map((r) => ({ ...r, dishes: catalogue.dishesByRestaurant.get(r.id) ?? [] }))
+    : await prisma.restaurant.findMany({
+        where: {
+          city: { equals: targetCity, mode: 'insensitive' },
+          ...(filters.cuisine
+            ? { cuisine: { equals: filters.cuisine, mode: 'insensitive' } }
+            : {}),
+          ...(filters.query
+            ? {
+                OR: [
+                  { name: { contains: filters.query, mode: 'insensitive' } },
+                  { cuisine: { contains: filters.query, mode: 'insensitive' } },
+                ],
+              }
+            : {}),
+        },
+        include: { dishes: true },
+      });
+
+  const buckets = createEmptyHiddenBuckets();
+  let totalHidden = 0;
+
+  for (const r of cityRestaurants) {
+    const travel = calculateTravelMinutes(userLoc.lat, userLoc.lng, r.lat, r.lng);
+    for (const d of r.dishes) {
+      let hiddenForAnyReason = false;
+      const violation = checkDishGuardrails(userLoc, d);
+      if (violation?.code === 'allergen_blocked') {
+        const allergenTag = violation.matched_allergens?.join(', ');
+        recordHidden(
+          buckets,
+          'allergen',
+          d.name,
+          allergenTag ? `contain ${allergenTag}` : 'contain allergen',
+        );
+        hiddenForAnyReason = true;
+      } else if (violation?.code === 'diet_violation') {
+        recordHidden(
+          buckets,
+          'diet',
+          d.name,
+          userLoc.diet === 'jain' ? 'are not Jain' : `violate ${userLoc.diet} diet`,
+        );
+        hiddenForAnyReason = true;
+      } else if (!r.is_open) {
+        recordHidden(buckets, 'restaurant_closed', d.name);
+        hiddenForAnyReason = true;
+      } else if (effectiveBudget !== null && d.price > effectiveBudget) {
+        recordHidden(buckets, 'over_budget', d.name);
+        hiddenForAnyReason = true;
+      } else if (
+        filters.maxEtaMinutes !== undefined &&
+        d.prep_minutes + travel > filters.maxEtaMinutes
+      ) {
+        recordHidden(buckets, 'too_slow', d.name);
+        hiddenForAnyReason = true;
+      }
+      if (hiddenForAnyReason) totalHidden += 1;
+    }
+  }
+
+  return {
+    restaurants,
+    hidden_summary: finalizeHiddenSummary(buckets, totalHidden),
+  };
+}
+
 export async function getRestaurantMenu(
   userId: string,
   restaurantId: string,
@@ -247,21 +415,59 @@ export async function getRestaurantMenu(
   );
 
   const sanitizedDesc = sanitizeUntrustedText(restaurant.description);
+  const effectiveBudget =
+    filters.maxPrice !== undefined && userLoc.defaultBudget !== null
+      ? Math.min(filters.maxPrice, userLoc.defaultBudget)
+      : (filters.maxPrice ?? userLoc.defaultBudget ?? null);
+
+  const buckets = createEmptyHiddenBuckets();
+  let totalHidden = 0;
+
+  const mappedDishes = dishes.map((d) => {
+    const violation = checkDishGuardrails(userLoc, d);
+    const eta = d.prep_minutes + travelMinutes;
+
+    if (violation?.code === 'allergen_blocked') {
+      const allergenTag = violation.matched_allergens?.join(', ');
+      recordHidden(
+        buckets,
+        'allergen',
+        d.name,
+        allergenTag ? `contain ${allergenTag}` : 'contain allergen',
+      );
+      totalHidden += 1;
+    } else if (violation?.code === 'diet_violation') {
+      recordHidden(
+        buckets,
+        'diet',
+        d.name,
+        userLoc.diet === 'jain' ? 'are not Jain' : `violate ${userLoc.diet} diet`,
+      );
+      totalHidden += 1;
+    } else if (!restaurant.is_open) {
+      recordHidden(buckets, 'restaurant_closed', d.name);
+      totalHidden += 1;
+    } else if (effectiveBudget !== null && d.price > effectiveBudget) {
+      recordHidden(buckets, 'over_budget', d.name);
+      totalHidden += 1;
+    }
+
+    return {
+      ...d,
+      name: sanitizeUntrustedText(d.name),
+      estimated_eta_minutes: eta,
+      blocked_reason: violation ? `${violation.code}: ${violation.reason}` : null,
+    };
+  });
+
   return {
     restaurant: {
       ...restaurant,
       description: sanitizedDesc,
       description_untrusted: sanitizedDesc,
     },
-    dishes: dishes.map((d) => {
-      const violation = checkDishGuardrails(userLoc, d);
-      return {
-        ...d,
-        name: sanitizeUntrustedText(d.name),
-        estimated_eta_minutes: d.prep_minutes + travelMinutes,
-        blocked_reason: violation ? `${violation.code}: ${violation.reason}` : null,
-      };
-    }),
+    dishes: mappedDishes,
+    hidden_summary: finalizeHiddenSummary(buckets, totalHidden),
   };
 }
 
@@ -789,4 +995,157 @@ export async function cancelOrder(userId: string, orderId: string) {
     ...updated,
     status: calculateOrderStatus(updated.placedAt, updated.etaMinutes, updated.cancelled),
   };
+}
+
+export async function getUsualOrders(userId: string) {
+  const orders = await prisma.order.findMany({
+    where: { userId, cancelled: false },
+    include: { items: true, restaurant: true },
+    orderBy: { placedAt: 'desc' },
+  });
+
+  type UsualGroup = {
+    order_id: string;
+    restaurant_id: string;
+    restaurant_name: string;
+    items: Array<{ dish_id: string; name: string; price: number; quantity: number }>;
+    totalAmount: number;
+    lastOrderedAt: string;
+    timesOrdered: number;
+  };
+
+  const groups = new Map<string, UsualGroup>();
+
+  for (const o of orders) {
+    const sigItems = o.items
+      .map((i) => `${i.dish_id}:${i.quantity}`)
+      .sort()
+      .join('|');
+    const key = `${o.restaurant_id}::${sigItems}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.timesOrdered += 1;
+    } else {
+      groups.set(key, {
+        order_id: o.id,
+        restaurant_id: o.restaurant_id,
+        restaurant_name: sanitizeUntrustedText(o.restaurant?.name ?? o.restaurant_id),
+        items: o.items.map((i) => ({
+          dish_id: i.dish_id,
+          name: sanitizeUntrustedText(i.name),
+          price: i.price,
+          quantity: i.quantity,
+        })),
+        totalAmount: o.totalAmount,
+        lastOrderedAt: o.placedAt.toISOString(),
+        timesOrdered: 1,
+      });
+    }
+  }
+
+  return Array.from(groups.values())
+    .sort((a, b) => {
+      if (b.timesOrdered !== a.timesOrdered) return b.timesOrdered - a.timesOrdered;
+      return b.lastOrderedAt.localeCompare(a.lastOrderedAt);
+    })
+    .slice(0, 3);
+}
+
+export async function reorderFromPast(userId: string, orderId: string) {
+  const order = await prisma.order.findFirst({
+    where: { id: orderId, userId },
+    include: { items: true, restaurant: true },
+  });
+  if (!order) {
+    throw new CommerceError(404, 'ORDER_NOT_FOUND', `Order ${orderId} not found`);
+  }
+
+  const user = await getUserProfile(userId);
+  let latestCart = await getCart(userId);
+
+  const added: Array<{ dish_id: string; name: string; quantity: number; price: number }> = [];
+  const skipped: Array<{ dish_id: string; name: string; code: string; reason: string }> = [];
+
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: order.restaurant_id },
+  });
+  if (!restaurant || !restaurant.is_open) {
+    for (const item of order.items) {
+      skipped.push({
+        dish_id: item.dish_id,
+        name: sanitizeUntrustedText(item.name),
+        code: 'restaurant_closed',
+        reason: `${sanitizeUntrustedText(restaurant?.name ?? order.restaurant?.name ?? order.restaurant_id)} is currently closed`,
+      });
+    }
+    return { cart: latestCart, added, skipped };
+  }
+
+  if (
+    latestCart.restaurant_id &&
+    latestCart.restaurant_id !== order.restaurant_id &&
+    latestCart.items.length > 0
+  ) {
+    for (const item of order.items) {
+      skipped.push({
+        dish_id: item.dish_id,
+        name: sanitizeUntrustedText(item.name),
+        code: 'different_restaurant_cart',
+        reason: `Cart already has items from ${sanitizeUntrustedText(latestCart.restaurant?.name ?? latestCart.restaurant_id)}`,
+      });
+    }
+    return { cart: latestCart, added, skipped };
+  }
+
+  let runningTotal = latestCart.totalAmount;
+
+  for (const item of order.items) {
+    const cleanName = sanitizeUntrustedText(item.name);
+    const dish = await prisma.dish.findUnique({
+      where: { id: item.dish_id },
+      include: { restaurant: true },
+    });
+    if (!dish) {
+      skipped.push({
+        dish_id: item.dish_id,
+        name: cleanName,
+        code: 'DISH_NOT_FOUND',
+        reason: `${cleanName} is no longer available`,
+      });
+      continue;
+    }
+
+    const violation = checkDishGuardrails(user, dish);
+    if (violation) {
+      skipped.push({
+        dish_id: dish.id,
+        name: sanitizeUntrustedText(dish.name),
+        code: violation.code,
+        reason: `${sanitizeUntrustedText(dish.name)} is now blocked: ${violation.reason}`,
+      });
+      continue;
+    }
+
+    const lineCost = dish.price * item.quantity;
+    if (user.defaultBudget !== null && runningTotal + lineCost > user.defaultBudget) {
+      skipped.push({
+        dish_id: dish.id,
+        name: sanitizeUntrustedText(dish.name),
+        code: 'budget_exceeded',
+        reason: `${sanitizeUntrustedText(dish.name)} (₹${lineCost}) exceeds your ₹${user.defaultBudget} budget`,
+      });
+      continue;
+    }
+
+    latestCart = await addToCart(userId, dish.id, item.quantity);
+    runningTotal = latestCart.totalAmount;
+    added.push({
+      dish_id: dish.id,
+      name: sanitizeUntrustedText(dish.name),
+      quantity: item.quantity,
+      price: dish.price,
+    });
+  }
+
+  return { cart: latestCart, added, skipped };
 }

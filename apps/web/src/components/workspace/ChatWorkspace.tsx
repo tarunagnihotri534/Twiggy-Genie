@@ -26,6 +26,7 @@ import {
   Cloud,
   Clock,
   Plus,
+  RotateCcw,
 } from 'lucide-react';
 import { BlurText } from '@/components/ui/BlurText';
 import { MarkdownText } from '@/components/ui/MarkdownText';
@@ -37,6 +38,8 @@ import {
   DishSuggestionGrid,
   OrderPreviewCard,
   OrderPlacedCard,
+  HiddenSummaryChip,
+  HiddenSummaryData,
 } from './RichChatCards';
 import { useToast } from '@/components/ui/ToastProvider';
 
@@ -121,6 +124,20 @@ export function ChatWorkspace({
     }>;
   } | null>(null);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [usualOrders, setUsualOrders] = useState<
+    Array<{
+      order_id: string;
+      restaurant_id: string;
+      restaurant_name: string;
+      items: Array<{ dish_id: string; name: string; price: number; quantity: number }>;
+      totalAmount: number;
+      lastOrderedAt: string;
+      timesOrdered: number;
+    }>
+  >([]);
+  const [reorderingId, setReorderingId] = useState<string | null>(null);
+  const [liveStatusLines, setLiveStatusLines] = useState<string[]>([]);
+  const lastSeenOrderStatusRef = useRef<Record<string, string>>({});
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
@@ -187,6 +204,23 @@ export function ChatWorkspace({
     };
   }, [apiUrl, token, profile.city, profile.diet, profile.allergens, profile.defaultBudget]);
 
+  useEffect(() => {
+    let active = true;
+    fetch(`${apiUrl}/api/usual-orders`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.usual_orders)) {
+          setUsualOrders(data.usual_orders);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [apiUrl, token, orders.length]);
+
   const refreshCommerceState = useCallback(async () => {
     try {
       const [cartRes, ordersRes] = await Promise.all([
@@ -216,6 +250,131 @@ export function ChatWorkspace({
     const id = setInterval(refreshCommerceState, 10_000);
     return () => clearInterval(id);
   }, [refreshCommerceState]);
+
+  // Live SSE tracking for the active order with automatic reconnect & 5s polling fallback
+  const activeOrderId = orders.find(
+    (o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED',
+  )?.id;
+
+  useEffect(() => {
+    if (!activeOrderId) return;
+    let closed = false;
+    let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let fallbackPollTimer: ReturnType<typeof setInterval> | null = null;
+    let attempts = 0;
+
+    const STATUS_MESSAGES: Record<string, string> = {
+      ACCEPTED: 'Your order has been accepted by the restaurant.',
+      PREPARING: 'Your order is being prepared in the kitchen.',
+      OUT_FOR_DELIVERY: 'Your order is out for delivery!',
+      DELIVERED: 'Your order has been delivered. Enjoy your meal!',
+      CANCELLED: 'Your order was cancelled.',
+    };
+
+    const handleStatusUpdate = (payload: {
+      id: string;
+      status: string;
+      placedAt?: string;
+      etaMinutes?: number;
+      cancelled?: boolean;
+    }) => {
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === payload.id
+            ? {
+                ...o,
+                status: payload.status,
+                ...(payload.cancelled !== undefined ? { cancelled: payload.cancelled } : {}),
+              }
+            : o,
+        ),
+      );
+      const prevStatus = lastSeenOrderStatusRef.current[payload.id];
+      if (prevStatus && prevStatus !== payload.status && STATUS_MESSAGES[payload.status]) {
+        const msg = STATUS_MESSAGES[payload.status];
+        setLiveStatusLines((prev) => [...prev.slice(-4), msg]);
+      }
+      lastSeenOrderStatusRef.current[payload.id] = payload.status;
+    };
+
+    const startPollingFallback = () => {
+      if (fallbackPollTimer || closed) return;
+      fallbackPollTimer = setInterval(async () => {
+        try {
+          const res = await fetch(`${apiUrl}/api/orders/${activeOrderId}`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.order) {
+              handleStatusUpdate(data.order);
+              if (data.order.status === 'DELIVERED' || data.order.status === 'CANCELLED') {
+                if (fallbackPollTimer) clearInterval(fallbackPollTimer);
+              }
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }, 5000);
+    };
+
+    const connectSse = async () => {
+      if (closed) return;
+      try {
+        const tokRes = await fetch(`${apiUrl}/api/orders/${activeOrderId}/stream-token`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!tokRes.ok) {
+          startPollingFallback();
+          return;
+        }
+        const { streamToken } = await tokRes.json();
+        if (closed || !streamToken) return;
+
+        es = new EventSource(
+          `${apiUrl}/api/orders/${activeOrderId}/stream?stream_token=${encodeURIComponent(streamToken)}`,
+        );
+
+        es.addEventListener('status', (evt: MessageEvent) => {
+          attempts = 0;
+          try {
+            const payload = JSON.parse(evt.data);
+            handleStatusUpdate(payload);
+            if (payload.status === 'DELIVERED' || payload.status === 'CANCELLED') {
+              es?.close();
+            }
+          } catch {
+            // ignore parse error
+          }
+        });
+
+        es.onerror = () => {
+          es?.close();
+          if (closed) return;
+          attempts += 1;
+          if (attempts <= 3) {
+            reconnectTimer = setTimeout(connectSse, attempts * 2000);
+          } else {
+            startPollingFallback();
+          }
+        };
+      } catch {
+        startPollingFallback();
+      }
+    };
+
+    connectSse();
+
+    return () => {
+      closed = true;
+      es?.close();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (fallbackPollTimer) clearInterval(fallbackPollTimer);
+    };
+  }, [activeOrderId, apiUrl, token]);
 
   // Escape key closes modals and drawers
   useEffect(() => {
@@ -415,6 +574,49 @@ export function ChatWorkspace({
       showToast(`Started new cart with ${dishName}`, 'success');
     } else {
       showToast(data.error ?? 'Could not add dish', 'error');
+    }
+  };
+
+  const handleReorderUsual = async (orderId: string) => {
+    setReorderingId(orderId);
+    try {
+      const res = await fetch(`${apiUrl}/api/orders/${orderId}/reorder`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error ?? 'Could not reorder', 'error');
+        return;
+      }
+      if (data.cart) setCart(data.cart);
+      const skippedCount = Array.isArray(data.skipped) ? data.skipped.length : 0;
+      const addedCount = Array.isArray(data.added) ? data.added.length : 0;
+
+      if (skippedCount > 0) {
+        const skipDetails = data.skipped
+          .map((s: any) => `${s.name}: ${s.reason}`)
+          .join('; ');
+        showToast(`Skipped ${skippedCount} item(s): ${skipDetails}`, 'info');
+      }
+
+      if (addedCount > 0) {
+        const skipNote =
+          skippedCount > 0
+            ? ` (Skipped: ${data.skipped.map((s: any) => `${s.name} — ${s.reason}`).join('; ')})`
+            : '';
+        sendMessage({ text: `Please preview my reordered cart${skipNote}` });
+      } else if (skippedCount > 0) {
+        sendMessage({
+          text: `I tried to reorder my usual, but items were skipped: ${data.skipped
+            .map((s: any) => `${s.name} (${s.reason})`)
+            .join('; ')}. Suggest safe alternatives?`,
+        });
+      }
+    } catch {
+      showToast('Network error while reordering', 'error');
+    } finally {
+      setReorderingId(null);
     }
   };
 
@@ -763,6 +965,54 @@ export function ChatWorkspace({
                 ))}
               </div>
 
+              {/* "Your usual" Returning-User Card */}
+              {usualOrders.length > 0 && (
+                <div className="mt-6 w-full max-w-2xl text-left">
+                  <div className="mb-2 flex items-center justify-between px-1">
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--fg-muted)]">
+                      Your usual
+                    </span>
+                    <span className="text-[11px] text-[var(--fg-subtle)]">
+                      Ordered {usualOrders[0].timesOrdered}× before
+                    </span>
+                  </div>
+                  <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 sm:flex-row sm:items-center">
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="text-xs font-semibold text-[var(--fg)]">
+                        {usualOrders[0].restaurant_name}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {usualOrders[0].items.map((item) => (
+                          <div
+                            key={item.dish_id}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--fg)]"
+                          >
+                            <DishIcon name={item.name} size={24} />
+                            <span>
+                              {item.quantity}× {item.name}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <span className="font-mono text-sm font-bold text-[var(--fg)]">
+                        ₹{usualOrders[0].totalAmount}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={reorderingId === usualOrders[0].order_id}
+                        onClick={() => handleReorderUsual(usualOrders[0].order_id)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        {reorderingId === usualOrders[0].order_id ? 'Reordering...' : 'Reorder'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Weather & Time-of-day Suggestion Cards */}
               {suggestionsData && suggestionsData.suggestions.length > 0 ? (
                 <div className="mt-7 w-full max-w-2xl text-left">
@@ -841,6 +1091,7 @@ export function ChatWorkspace({
                 const toolSteps: ToolTraceStep[] = [];
                 const textSegments: string[] = [];
                 let menuResult: any = null;
+                let searchHiddenSummary: HiddenSummaryData | null = null;
                 let previewResult: any = null;
                 let placedOrderResult: any = null;
 
@@ -872,6 +1123,11 @@ export function ChatWorkspace({
                       const data = output.structuredContent ?? output;
                       if (toolName === 'get_menu' && Array.isArray(data?.dishes)) {
                         menuResult = data;
+                      } else if (
+                        toolName === 'search_restaurants' &&
+                        data?.hidden_summary
+                      ) {
+                        searchHiddenSummary = data.hidden_summary;
                       } else if (
                         toolName === 'preview_order' &&
                         data?.confirmation_id
@@ -919,11 +1175,18 @@ export function ChatWorkspace({
 
                       {/* Rich Dish Suggestion Cards */}
                       {!isUser && menuResult && (
-                        <DishSuggestionGrid
-                          restaurantName={menuResult.restaurant?.name ?? 'Menu'}
-                          dishes={menuResult.dishes}
-                          onAddDish={handleAddDishDirect}
-                        />
+                        <>
+                          <DishSuggestionGrid
+                            restaurantName={menuResult.restaurant?.name ?? 'Menu'}
+                            dishes={menuResult.dishes}
+                            onAddDish={handleAddDishDirect}
+                          />
+                          <HiddenSummaryChip summary={menuResult.hidden_summary} />
+                        </>
+                      )}
+
+                      {!isUser && !menuResult && searchHiddenSummary && (
+                        <HiddenSummaryChip summary={searchHiddenSummary} />
                       )}
 
                       {/* Assistant or User Message Bubble */}
@@ -986,6 +1249,7 @@ export function ChatWorkspace({
                           liveOrder={orders.find(
                             (o) => o.id === placedOrderResult.id,
                           )}
+                          onCancelOrder={handleCancelOrder}
                         />
                       )}
 
@@ -1008,6 +1272,16 @@ export function ChatWorkspace({
                   </motion.div>
                 );
               })}
+
+              {liveStatusLines.map((line, i) => (
+                <div
+                  key={`${line}-${i}`}
+                  className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--fg-muted)]"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  <span>{line}</span>
+                </div>
+              ))}
 
               {isLoading && (
                 <div className="flex items-center gap-2 text-xs text-[var(--fg-muted)]">

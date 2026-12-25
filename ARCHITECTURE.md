@@ -189,7 +189,13 @@ sequenceDiagram
 ## 11. Streaming, Tool-Call Trace, and Live Tracking
 
 - `/api/chat` uses Vercel AI SDK `streamText(...).toUIMessageStreamResponse()` with `stopWhen: stepCountIs(12)`.
-- The React client (`ChatWorkspace.tsx`) renders each assistant turn's tool calls inside a grouped collapsible `ToolTraceGroup` (`"Genie worked on it"`), renders `get_menu` / `preview_order` / `place_order` outputs as interactive rich cards, and polls `GET /api/cart` and `GET /api/orders` every 10 seconds (plus immediately on `onFinish`) for live order status updates.
+- **SSE Live Order Tracking (`POST /api/orders/:id/stream-token`, `GET /api/orders/:id/stream`):**
+  - Because `EventSource` cannot send `Authorization` headers, the client mints a 15-minute signed `stream_token` (`purpose: 'order_stream'`, bound to `userId` and `orderId`) via `POST /api/orders/:id/stream-token`.
+  - `GET /api/orders/:id/stream` verifies `stream_token` (401 on missing/expired, 403 on order mismatch, 404 if not owner), sets `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-transform`, and `X-Accel-Buffering: no`, emits `event: status` immediately and on each elapsed-time status change, sends `: heartbeat` every 15s, and closes at `DELIVERED` or `CANCELLED`.
+  - `ChatWorkspace.tsx` updates `OrderPlacedCard`, `CartPanel` Order Tracker, and `LeftSidebar` Past Orders from the same stream, reconnects with backoff on drops, and falls back to 5-second polling if SSE fails.
+- **Preference Memory & Safe Reorder (`get_usual_orders`, `reorder_from_past`):**
+  - `get_usual_orders` groups non-cancelled orders by restaurant + sorted items and returns up to 3 most frequent (then most recent) orders.
+  - `reorder_from_past(order_id)` verifies ownership (`ORDER_NOT_FOUND` for other users), checks restaurant open status and same-restaurant cart rules, and re-runs allergen, diet, and budget checks per item against the user's current profile—adding valid items via `addToCart` and returning `skipped[]` with reasons, never placing the order directly.
 
 ---
 

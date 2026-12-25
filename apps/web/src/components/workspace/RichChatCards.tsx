@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { motion } from 'framer-motion';
+import React, { useEffect, useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
   Plus,
   Flame,
@@ -12,6 +12,10 @@ import {
   CheckCircle2,
   AlertTriangle,
   Pencil,
+  ChevronDown,
+  ChevronUp,
+  EyeOff,
+  XCircle,
 } from 'lucide-react';
 import { UserProfile } from '@/components/auth/AuthPanel';
 import { OrderData } from '@/components/CartPanel';
@@ -263,25 +267,53 @@ const ORDER_STEPS = [
 export function OrderPlacedCard({
   order,
   liveOrder,
+  onCancelOrder,
 }: {
   order: any;
   liveOrder?: OrderData;
+  onCancelOrder?: (orderId: string) => void;
 }) {
+  const prefersReducedMotion = useReducedMotion();
   const current = liveOrder ?? order;
   const status = current?.status ?? 'PLACED';
   const stepIdx = ORDER_STEPS.indexOf(status);
+  const canCancel =
+    onCancelOrder &&
+    status !== 'CANCELLED' &&
+    status !== 'DELIVERED' &&
+    status !== 'OUT_FOR_DELIVERY';
+
+  const [remainingMins, setRemainingMins] = useState<number | null>(null);
+
+  useEffect(() => {
+    const compute = () => {
+      if (!current?.placedAt || !current?.etaMinutes) {
+        setRemainingMins(null);
+        return;
+      }
+      if (status === 'DELIVERED' || status === 'CANCELLED') {
+        setRemainingMins(0);
+        return;
+      }
+      const elapsedMin = (Date.now() - new Date(current.placedAt).getTime()) / 60000;
+      setRemainingMins(Math.max(1, Math.ceil(current.etaMinutes - elapsedMin)));
+    };
+    compute();
+    const timer = setInterval(compute, 15000);
+    return () => clearInterval(timer);
+  }, [current?.placedAt, current?.etaMinutes, status]);
 
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.97 }}
-      animate={{ opacity: 1, scale: 1 }}
+      initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.97 }}
+      animate={prefersReducedMotion ? undefined : { opacity: 1, scale: 1 }}
       className="my-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 text-xs shadow-md"
     >
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <motion.div
-            initial={{ scale: 0.5 }}
-            animate={{ scale: 1 }}
+            initial={prefersReducedMotion ? false : { scale: 0.5 }}
+            animate={prefersReducedMotion ? undefined : { scale: 1 }}
             transition={{ type: 'spring', stiffness: 260, damping: 18 }}
             className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400"
           >
@@ -291,12 +323,27 @@ export function OrderPlacedCard({
             <div className="font-semibold text-[var(--fg)]">Order Confirmed</div>
             <div className="font-mono text-[10px] text-[var(--fg-muted)]">
               ID: {current?.id}
+              {remainingMins !== null && status !== 'DELIVERED' && status !== 'CANCELLED'
+                ? ` · ~${remainingMins} min left`
+                : ''}
             </div>
           </div>
         </div>
-        <span className="rounded-full bg-[var(--accent)] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-fg)]">
-          {status.replace(/_/g, ' ')}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="rounded-full bg-[var(--accent)] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-fg)]">
+            {status.replace(/_/g, ' ')}
+          </span>
+          {canCancel && (
+            <button
+              type="button"
+              onClick={() => onCancelOrder(current.id)}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--fg-muted)] transition hover:border-red-500/40 hover:text-red-400"
+            >
+              <XCircle className="h-3 w-3" />
+              Cancel
+            </button>
+          )}
+        </div>
       </div>
 
       {Array.isArray(current?.items) && current.items.length > 0 && (
@@ -332,5 +379,58 @@ export function OrderPlacedCard({
         </div>
       )}
     </motion.div>
+  );
+}
+
+export interface HiddenSummaryData {
+  total_hidden: number;
+  summary_text: string;
+  by_reason: Array<{
+    reason: string;
+    label: string;
+    count: number;
+    examples: string[];
+  }>;
+}
+
+export function HiddenSummaryChip({ summary }: { summary?: HiddenSummaryData | null }) {
+  const [open, setOpen] = useState(false);
+  if (!summary || summary.total_hidden <= 0 || !Array.isArray(summary.by_reason)) {
+    return null;
+  }
+
+  return (
+    <div className="my-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[11px]">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 text-left text-[var(--fg-muted)] hover:text-[var(--fg)]"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <EyeOff className="h-3.5 w-3.5 shrink-0" />
+          <span>{summary.summary_text}</span>
+        </span>
+        {open ? (
+          <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+        ) : (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+        )}
+      </button>
+
+      {open && (
+        <div className="mt-2 space-y-1.5 border-t border-[var(--border)] pt-2">
+          {summary.by_reason.map((r) => (
+            <div key={r.reason} className="text-[11px]">
+              <span className="font-medium text-[var(--fg)]">
+                {r.count} {r.label}:
+              </span>{' '}
+              <span className="text-[var(--fg-muted)]">
+                {r.examples.slice(0, 5).join(', ')}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

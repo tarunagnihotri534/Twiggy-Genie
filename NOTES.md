@@ -66,3 +66,15 @@ Ran `npm run eval` (25 intents, `google/gemini-3.5-flash-lite`, concurrency 3):
 3. **Bug 3 (Raw markdown & truncated `"-"` replies)**:
    - **Cause**: Assistant bubbles rendered plain text (`whitespace-pre-wrap`) instead of markdown, and `stepCountIs(8)` could cut off mid-list after 6+ tool calls.
    - **Fix**: Built pure-React `MarkdownText.tsx` (no raw HTML), raised `stopWhen` to `stepCountIs(12)` + `maxOutputTokens: 1024`, and added a never-empty fallback card with **Retry** (`regenerate()`).
+
+
+---
+
+## Features G2, G3 & Hidden-Dishes Summary
+
+- **Preference Memory (`get_usual_orders`, `reorder_from_past`):**
+  - Excludes cancelled orders, ranks repeats first, and re-runs every server guardrail (`allergen`, `diet`, `budget`, `is_open`, `DISH_NOT_FOUND`, `different_restaurant_cart`) against the user's current profile at reorder time. Never skips `preview_order` or `place_order`.
+- **SSE Live Tracking (`GET /api/orders/:id/stream`):**
+  - Uses a 15-minute `stream_token` minted by `POST /api/orders/:id/stream-token` so `EventSource` never puts the main JWT in the URL. Sets `X-Accel-Buffering: no` and `Cache-Control: no-cache, no-transform` for Render, sends 15s heartbeats, closes at `DELIVERED`/`CANCELLED`, and falls back to 5s polling if SSE drops.
+- **What Genie Hid For You (`hidden_summary`):**
+  - Read-only counts and up to 5 sanitized dish name examples per reason (`allergen`, `diet`, `over_budget`, `restaurant_closed`, `too_slow`) on `search_restaurants` and `get_menu`, rendered in an expandable chip with no override option.
