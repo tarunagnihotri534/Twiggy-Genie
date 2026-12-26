@@ -1186,7 +1186,7 @@ export function ChatWorkspace({
               }}
             />
           ) : messages.length === 0 ? (
-            <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center text-center">
+            <div className="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center py-4 text-center">
               <div className="mb-4">
                 <BrandLogo priority className="h-20 w-auto sm:h-24" />
               </div>
@@ -1724,7 +1724,7 @@ export function ChatWorkspace({
       </main>
 
       {/* Desktop Right Cart Panel */}
-      <div className="hidden w-80 shrink-0 border-l border-[var(--border)] bg-[var(--surface)]/50 p-4 lg:block xl:w-96">
+      <div className="hidden h-full min-h-0 w-80 shrink-0 border-l border-[var(--border)] bg-[var(--surface)]/50 p-4 lg:flex lg:flex-col xl:w-96">
         <CartPanel
           cart={cart}
           cartLoading={cartLoading}

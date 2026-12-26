@@ -173,8 +173,8 @@ export function CartPanel({
       : null;
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto pr-0.5">
-      <SpotlightCard className="rounded-xl p-4">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto pr-1">
+      <SpotlightCard className="shrink-0 rounded-xl p-4">
         <div className="mb-3.5 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-fg)]">
@@ -632,7 +632,7 @@ export function CartPanel({
         )}
       </SpotlightCard>
 
-      <SpotlightCard className="p-4">
+      <SpotlightCard className="shrink-0 p-4">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Package className="h-4 w-4 text-[var(--fg-muted)]" />
@@ -646,8 +646,8 @@ export function CartPanel({
         {orders.length === 0 ? (
           <p className="text-xs text-[var(--fg-subtle)]">No active orders yet.</p>
         ) : (
-          <div className="space-y-3">
-            {orders.slice(0, 3).map((order) => {
+          <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
+            {orders.map((order) => {
               const stepIdx = ORDER_STEPS.indexOf(order.status);
               const isCancelled = order.status === 'CANCELLED';
 
