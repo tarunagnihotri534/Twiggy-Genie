@@ -26,13 +26,13 @@ Twiggy Genie separates conversational AI from commerce state and safety enforcem
 
 ```mermaid
 flowchart LR
-  Browser["Browser (Next.js UI)"] -->|POST /api/chat| WebAgent["Genie Agent (Vercel AI SDK)"]
-  Browser -->|REST + Bearer JWT| API["Express Commerce & Auth API"]
-  ExtClient["External MCP Client / Inspector"] -->|Streamable HTTP + Bearer JWT| MCP["MCP Server (/mcp)"]
-  WebAgent -->|Streamable HTTP + Bearer JWT| MCP
+  Browser["Browser (Next.js UI)"] -->|"POST /api/chat"| WebAgent["Genie Agent (Vercel AI SDK)"]
+  Browser -->|"REST + Bearer JWT"| API["Express Commerce & Auth API"]
+  ExtClient["External MCP Client / Inspector"] -->|"Streamable HTTP + Bearer JWT"| MCP["MCP Server (/mcp)"]
+  WebAgent -->|"Streamable HTTP + Bearer JWT"| MCP
   API --> Service["Shared Commerce & Guardrails Layer"]
   MCP --> Service
-  Service -->|Prisma ORM| DB[("Supabase Postgres")]
+  Service -->|"Prisma ORM"| DB[("Supabase Postgres")]
 ```
 
 ---
