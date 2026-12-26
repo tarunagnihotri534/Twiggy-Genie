@@ -307,6 +307,55 @@ function ProfileScreen() {
   );
 }
 
+function EscalatorColumns() {
+  return (
+    <>
+      {/* Left column (2 phones per 1056px set, repeated 3x, scrolls UP along rotated axis) */}
+      <div className="absolute left-0 top-[-528px] w-[240px]">
+        <div className="escalator-left flex flex-col gap-[28px]">
+          {[0, 1, 2].map((setIdx) => (
+            <div
+              key={setIdx}
+              aria-hidden={setIdx > 0 ? true : undefined}
+              className="flex flex-col gap-[28px]"
+            >
+              <PhoneFrame>
+                <CartScreen />
+              </PhoneFrame>
+              <PhoneFrame>
+                <ProfileScreen />
+              </PhoneFrame>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Right column (3 phones per 1584px set, repeated 2x, scrolls DOWN along rotated axis) */}
+      <div className="absolute left-[268px] top-[-678px] w-[240px]">
+        <div className="escalator-right flex flex-col gap-[28px]">
+          {[0, 1].map((setIdx) => (
+            <div
+              key={setIdx}
+              aria-hidden={setIdx > 0 ? true : undefined}
+              className="flex flex-col gap-[28px]"
+            >
+              <PhoneFrame>
+                <OrderScreen />
+              </PhoneFrame>
+              <PhoneFrame>
+                <TrackingScreen />
+              </PhoneFrame>
+              <PhoneFrame>
+                <RestaurantsScreen />
+              </PhoneFrame>
+            </div>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
 export function MobileShowcase() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [desktopScale, setDesktopScale] = useState(0.74);
@@ -327,7 +376,7 @@ export function MobileShowcase() {
   }, []);
 
   return (
-    <div ref={containerRef} className="relative flex w-full items-center justify-center">
+    <div ref={containerRef} className="relative flex w-full items-center justify-center overflow-hidden">
       {/* Desktop / Tablet: Flat unrotated 508x1556 grid rotated 22deg as one unit */}
       <div className="hidden md:flex items-center justify-center">
         <div
@@ -337,39 +386,12 @@ export function MobileShowcase() {
             transformOrigin: 'center center',
           }}
         >
-          {/* Left column (x = 0): Cart (y = 150), Guardrails (y = 678) */}
-          <div className="absolute left-0 top-[150px]">
-            <PhoneFrame floatDelay={0.3}>
-              <CartScreen />
-            </PhoneFrame>
-          </div>
-          <div className="absolute left-0 top-[678px]">
-            <PhoneFrame floatDelay={0.9}>
-              <ProfileScreen />
-            </PhoneFrame>
-          </div>
-
-          {/* Right column (x = 268): Order (y = 0), Tracking (y = 528), Restaurants (y = 1056) */}
-          <div className="absolute left-[268px] top-0">
-            <PhoneFrame floatDelay={0}>
-              <OrderScreen />
-            </PhoneFrame>
-          </div>
-          <div className="absolute left-[268px] top-[528px]">
-            <PhoneFrame floatDelay={0.6}>
-              <TrackingScreen />
-            </PhoneFrame>
-          </div>
-          <div className="absolute left-[268px] top-[1056px]">
-            <PhoneFrame floatDelay={1.2}>
-              <RestaurantsScreen />
-            </PhoneFrame>
-          </div>
+          <EscalatorColumns />
         </div>
       </div>
 
-      {/* Mobile (<768px): Same 2-column parallel 22deg grid with 2x2 phones, ~70% width */}
-      <div className="flex md:hidden w-full items-center justify-center">
+      {/* Mobile (<768px): Same 2-column parallel 22deg escalator grid */}
+      <div className="flex md:hidden w-full items-center justify-center overflow-hidden">
         <div
           className="relative w-[508px] h-[1178px] shrink-0"
           style={{
@@ -379,26 +401,7 @@ export function MobileShowcase() {
             marginBottom: '-435px',
           }}
         >
-          <div className="absolute left-0 top-[120px]">
-            <PhoneFrame floatDelay={0.3}>
-              <CartScreen />
-            </PhoneFrame>
-          </div>
-          <div className="absolute left-0 top-[648px]">
-            <PhoneFrame floatDelay={0.9}>
-              <ProfileScreen />
-            </PhoneFrame>
-          </div>
-          <div className="absolute left-[268px] top-0">
-            <PhoneFrame floatDelay={0}>
-              <OrderScreen />
-            </PhoneFrame>
-          </div>
-          <div className="absolute left-[268px] top-[528px]">
-            <PhoneFrame floatDelay={0.6}>
-              <TrackingScreen />
-            </PhoneFrame>
-          </div>
+          <EscalatorColumns />
         </div>
       </div>
     </div>

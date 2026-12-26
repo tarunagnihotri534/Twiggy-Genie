@@ -1,45 +1,18 @@
 'use client';
 
 import React from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
 
 interface PhoneFrameProps {
   children: React.ReactNode;
-  floatDelay?: number;
   className?: string;
 }
 
 export function PhoneFrame({
   children,
-  floatDelay = 0,
   className = '',
 }: PhoneFrameProps) {
-  const reducedMotion = useReducedMotion();
-
   return (
-    <motion.div
-      initial={reducedMotion ? false : { opacity: 0, y: 8 }}
-      animate={
-        reducedMotion
-          ? { opacity: 1 }
-          : {
-              opacity: 1,
-              y: [0, -4, 0],
-            }
-      }
-      transition={
-        reducedMotion
-          ? { duration: 0.2 }
-          : {
-              opacity: { duration: 0.35 },
-              y: {
-                duration: 5.5,
-                repeat: Infinity,
-                ease: 'easeInOut',
-                delay: floatDelay,
-              },
-            }
-      }
+    <div
       className={`relative w-[240px] h-[500px] shrink-0 rounded-[34px] border-[4px] border-[#f4f1ea] bg-[#fffcf7] shadow-[0_14px_34px_rgba(120,72,10,0.14)] ring-1 ring-black/10 overflow-hidden flex flex-col justify-between ${className}`}
     >
       {/* Top Status Bar + Light-Grey Pill Notch */}
@@ -70,6 +43,6 @@ export function PhoneFrame({
       <div className="flex h-4 shrink-0 items-center justify-center">
         <div className="h-1 w-20 rounded-full bg-zinc-900/15" />
       </div>
-    </motion.div>
+    </div>
   );
 }

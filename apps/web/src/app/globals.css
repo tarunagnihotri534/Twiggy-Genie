@@ -69,6 +69,34 @@ body {
   background-size: 100% 100%, 24px 24px;
 }
 
+@keyframes escalator-up-left {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, -1056px, 0);
+  }
+}
+
+@keyframes escalator-down-right {
+  0% {
+    transform: translate3d(0, -1584px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.escalator-left {
+  animation: escalator-up-left 26.4s linear infinite;
+  will-change: transform;
+}
+
+.escalator-right {
+  animation: escalator-down-right 39.6s linear infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -77,5 +105,11 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .escalator-left,
+  .escalator-right {
+    animation: none !important;
+    transform: translate3d(0, 0, 0) !important;
   }
 }
