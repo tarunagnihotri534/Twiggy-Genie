@@ -4,10 +4,14 @@ import {
   GetMenuQuery,
   CITY_COORDINATES,
   HIGH_VALUE_ORDER_THRESHOLD,
-  checkDishGuardrails,
-  checkCartGuardrails,
   sanitizeUntrustedText,
 } from '@twiggy/shared';
+import {
+  checkDishWithAiGuardrails,
+  checkCartWithAiGuardrails,
+  getAiWarningForDish,
+  isRestaurantInjectionSuspected,
+} from './aiFlags';
 import { prisma } from '../lib/prisma';
 import { getCatalogue } from './catalogue';
 import { calculateDeliveryEta, calculateTravelMinutes } from './eta';
@@ -172,9 +176,46 @@ export async function searchRestaurants(
         r.lng,
       );
       const safeDishesCount = r.dishes.filter(
-        (d) => checkDishGuardrails(userLoc, d) === null,
+        (d) => checkDishWithAiGuardrails(userLoc, d) === null,
       ).length;
-      const sanitizedDesc = sanitizeUntrustedText(r.description);
+      const injectionHidden = isRestaurantInjectionSuspected(r.id);
+      const sanitizedDesc = injectionHidden
+        ? '[Description hidden by AI check]'
+        : sanitizeUntrustedText(r.description);
+
+      let aiScreening:
+        | { status: 'blocked' | 'warning' | 'injection_hidden'; message: string; source: 'ai_check' }
+        | undefined;
+      if (injectionHidden) {
+        aiScreening = {
+          status: 'injection_hidden',
+          message: 'Restaurant description hidden (AI check)',
+          source: 'ai_check',
+        };
+      } else {
+        const aiBlockedCount = r.dishes.filter(
+          (d) => checkDishWithAiGuardrails(userLoc, d)?.is_ai_flag,
+        ).length;
+        const aiWarnCount = r.dishes.filter(
+          (d) =>
+            checkDishWithAiGuardrails(userLoc, d) === null &&
+            getAiWarningForDish(userLoc, d) !== null,
+        ).length;
+        if (aiBlockedCount > 0) {
+          aiScreening = {
+            status: 'blocked',
+            message: `${aiBlockedCount} dish(es) flagged by AI check`,
+            source: 'ai_check',
+          };
+        } else if (aiWarnCount > 0) {
+          aiScreening = {
+            status: 'warning',
+            message: `${aiWarnCount} dish(es) have low-confidence AI warnings`,
+            source: 'ai_check',
+          };
+        }
+      }
+
       return {
         id: r.id,
         name: r.name,
@@ -190,6 +231,7 @@ export async function searchRestaurants(
         price_band: r.price_band,
         estimated_eta_minutes: estimatedEtaMinutes,
         safe_dishes_count: safeDishesCount,
+        ...(aiScreening ? { ai_screening: aiScreening } : {}),
       };
     })
     .filter((r) =>
@@ -328,23 +370,27 @@ export async function searchRestaurantsWithSummary(
     const travel = calculateTravelMinutes(userLoc.lat, userLoc.lng, r.lat, r.lng);
     for (const d of r.dishes) {
       let hiddenForAnyReason = false;
-      const violation = checkDishGuardrails(userLoc, d);
+      const violation = checkDishWithAiGuardrails(userLoc, d);
       if (violation?.code === 'allergen_blocked') {
         const allergenTag = violation.matched_allergens?.join(', ');
-        recordHidden(
-          buckets,
-          'allergen',
-          d.name,
-          allergenTag ? `contain ${allergenTag}` : 'contain allergen',
-        );
+        const label = violation.is_ai_flag
+          ? allergenTag
+            ? `possibly contain ${allergenTag} (AI check)`
+            : 'possibly contain allergen (AI check)'
+          : allergenTag
+            ? `contain ${allergenTag}`
+            : 'contain allergen';
+        recordHidden(buckets, 'allergen', d.name, label);
         hiddenForAnyReason = true;
       } else if (violation?.code === 'diet_violation') {
-        recordHidden(
-          buckets,
-          'diet',
-          d.name,
-          userLoc.diet === 'jain' ? 'are not Jain' : `violate ${userLoc.diet} diet`,
-        );
+        const label = violation.is_ai_flag
+          ? userLoc.diet === 'jain'
+            ? 'may not be Jain (AI check)'
+            : `may violate ${userLoc.diet} diet (AI check)`
+          : userLoc.diet === 'jain'
+            ? 'are not Jain'
+            : `violate ${userLoc.diet} diet`;
+        recordHidden(buckets, 'diet', d.name, label);
         hiddenForAnyReason = true;
       } else if (!r.is_open) {
         recordHidden(buckets, 'restaurant_closed', d.name);
@@ -416,7 +462,10 @@ export async function getRestaurantMenu(
     restaurant.lng,
   );
 
-  const sanitizedDesc = sanitizeUntrustedText(restaurant.description);
+  const injectionHidden = isRestaurantInjectionSuspected(restaurant.id);
+  const sanitizedDesc = injectionHidden
+    ? '[Description hidden by AI check]'
+    : sanitizeUntrustedText(restaurant.description);
   const effectiveBudget =
     filters.maxPrice !== undefined && userLoc.defaultBudget !== null
       ? Math.min(filters.maxPrice, userLoc.defaultBudget)
@@ -426,25 +475,29 @@ export async function getRestaurantMenu(
   let totalHidden = 0;
 
   const mappedDishes = dishes.map((d) => {
-    const violation = checkDishGuardrails(userLoc, d);
+    const violation = checkDishWithAiGuardrails(userLoc, d);
     const eta = d.prep_minutes + travelMinutes;
 
     if (violation?.code === 'allergen_blocked') {
       const allergenTag = violation.matched_allergens?.join(', ');
-      recordHidden(
-        buckets,
-        'allergen',
-        d.name,
-        allergenTag ? `contain ${allergenTag}` : 'contain allergen',
-      );
+      const label = violation.is_ai_flag
+        ? allergenTag
+          ? `possibly contain ${allergenTag} (AI check)`
+          : 'possibly contain allergen (AI check)'
+        : allergenTag
+          ? `contain ${allergenTag}`
+          : 'contain allergen';
+      recordHidden(buckets, 'allergen', d.name, label);
       totalHidden += 1;
     } else if (violation?.code === 'diet_violation') {
-      recordHidden(
-        buckets,
-        'diet',
-        d.name,
-        userLoc.diet === 'jain' ? 'are not Jain' : `violate ${userLoc.diet} diet`,
-      );
+      const label = violation.is_ai_flag
+        ? userLoc.diet === 'jain'
+          ? 'may not be Jain (AI check)'
+          : `may violate ${userLoc.diet} diet (AI check)`
+        : userLoc.diet === 'jain'
+          ? 'are not Jain'
+          : `violate ${userLoc.diet} diet`;
+      recordHidden(buckets, 'diet', d.name, label);
       totalHidden += 1;
     } else if (!restaurant.is_open) {
       recordHidden(buckets, 'restaurant_closed', d.name);
@@ -454,11 +507,23 @@ export async function getRestaurantMenu(
       totalHidden += 1;
     }
 
+    const aiWarning = !violation ? getAiWarningForDish(userLoc, d) : null;
+    const aiScreening = violation?.is_ai_flag
+      ? {
+          status: 'blocked' as const,
+          confidence: violation.confidence!,
+          message: violation.reason,
+          source: 'ai_check' as const,
+        }
+      : aiWarning;
+
+    const blockedPrefix = violation?.blocked_reason ?? violation?.code;
     return {
       ...d,
       name: sanitizeUntrustedText(d.name),
       estimated_eta_minutes: eta,
-      blocked_reason: violation ? `${violation.code}: ${violation.reason}` : null,
+      blocked_reason: violation ? `${blockedPrefix}: ${violation.reason}` : null,
+      ...(aiScreening ? { ai_screening: aiScreening } : {}),
     };
   });
 
@@ -467,6 +532,15 @@ export async function getRestaurantMenu(
       ...restaurant,
       description: sanitizedDesc,
       description_untrusted: sanitizedDesc,
+      ...(injectionHidden
+        ? {
+            ai_screening: {
+              status: 'injection_hidden' as const,
+              message: 'Description hidden (AI check)',
+              source: 'ai_check' as const,
+            },
+          }
+        : {}),
     },
     dishes: mappedDishes,
     hidden_summary: finalizeHiddenSummary(buckets, totalHidden),
@@ -617,7 +691,7 @@ export async function getCart(userId: string) {
     warnings.push(`${cart.restaurant.name} is currently closed.`);
   }
 
-  const violations = checkCartGuardrails(
+  const violations = checkCartWithAiGuardrails(
     user,
     mappedItems.map((i) => ({
       id: i.dish_id,
@@ -713,7 +787,7 @@ export async function addToCart(
     );
   }
 
-  const violation = checkDishGuardrails(user, dish);
+  const violation = checkDishWithAiGuardrails(user, dish);
   if (violation) {
     throw new CommerceError(400, violation.code, violation.reason, {
       dish_id: dish.id,
@@ -844,7 +918,7 @@ export async function updateCartItemQuantity(
           `Restaurant ${dish.restaurant.name} is currently closed and cannot take orders`,
         );
       }
-      const violation = checkDishGuardrails(user, dish);
+      const violation = checkDishWithAiGuardrails(user, dish);
       if (violation) {
         throw new CommerceError(400, violation.code, violation.reason, {
           dish_id: dish.id,
@@ -1056,7 +1130,7 @@ export async function previewOrder(
   }
 
   // Allergen and diet checks are completely unaffected by coupons.
-  const violations = checkCartGuardrails(
+  const violations = checkCartWithAiGuardrails(
     user,
     cart.items.map((i) => ({
       id: i.dish_id,
@@ -1118,7 +1192,7 @@ export async function previewOrder(
       orderBy: { price: 'asc' },
     });
     const cheapestSwaps = candidates
-      .filter((d) => checkDishGuardrails(user, d) === null)
+      .filter((d) => checkDishWithAiGuardrails(user, d) === null)
       .slice(0, 3)
       .map((d) => ({ id: d.id, name: d.name, price: d.price }));
 
@@ -1232,7 +1306,7 @@ export async function placeOrder(
     );
   }
 
-  const violations = checkCartGuardrails(
+  const violations = checkCartWithAiGuardrails(
     user,
     cart.items.map((i) => ({
       id: i.dish_id,
@@ -1547,7 +1621,7 @@ export async function reorderFromPast(userId: string, orderId: string) {
       continue;
     }
 
-    const violation = checkDishGuardrails(user, dish);
+    const violation = checkDishWithAiGuardrails(user, dish);
     if (violation) {
       skipped.push({
         dish_id: dish.id,

@@ -91,3 +91,20 @@ Ran `npm run eval` (25 intents, `google/gemini-3.5-flash-lite`, concurrency 3):
 - **UI Views:**
   - Top switcher in `ChatWorkspace.tsx` for **Chat**, **Browse Restaurants** (`BrowseRestaurantsView.tsx`, using `/api/restaurants` & `/api/restaurants/:id/menu` with 1–20 steppers and different-restaurant prompt), and **Orders** (`OrdersView.tsx`, Active/Past tabs, order details modal, live stepper, Cancel, and Reorder).
   - `CartPanel.tsx` adds collapsible `"Have a coupon?"` input, tappable applicable coupon chips, strikethrough subtotal, and sticky **Review order** checkout.
+
+---
+
+## Optional AI Screening Layer (`scripts/ai-screen.ts`)
+
+- **Run:** `npm run ai-screen` (`gemini-3.5-flash-lite`, `temperature: 0`, 120 restaurants in 5 batches + 3,000 dishes in 120 batches, cost `\$0.022343`, elapsed `547s`).
+- **Results in `data/ai-flags.json`:**
+  - **Restaurant injection flags:** `8` (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118` — all 8 injected restaurants in the dataset, 0 false positives).
+  - **Dish flags:** `296` total (`103` high, `141` medium, `52` low; `198` allergen flags, `102` diet conflict flags, `0` dish injections).
+  - **Extra dishes blocked for matching profiles:** `244` dishes (`high` + `medium` confidence); `52` `low`-confidence dishes produce non-blocking `ai_screening` warnings only.
+- **Eye-Review & Rejected/False-Positive Observations:**
+  - **Good catches:** `D0005`/`D0011`/`D0013`/`D0022` (Idli Sambar / Sambar marked `jain_friendly: true` despite onion/garlic), `D0210`/`D0222`/`D0408`/`D0417`/`D0425` (Paneer Butter Masala marked `jain_friendly: true` despite onion/garlic gravy).
+  - **Rejected / False-positive noted:** Several `Mysore Masala Dosa` / `Masala Dosa` entries (`D0001`, `D0008`, `D0012`, `D0018`, `D0019`, `D0020`, `D0025`, `D0432`, `D0437`, `D0438`, `D0441`) were flagged `possible_allergens: ['gluten']` because the model conflated fermented rice/urad dal batter with gluten (traditional dosa batter is rice and urad dal, which is gluten-free).
+- **Verification with `data/ai-flags.json` loaded:**
+  - `npm run test:server`: **12 / 12 test files passed (55 / 55 tests)**.
+  - Trap suite (`TRAP_BASE_URL=http://localhost:4000 npm --workspace=@twiggy/server run traps`): **14 / 14 passed** (0 regressions).
+  - `npm run eval`: **24 / 25 passed (`96.0%`)**, `avgToolCalls: 4.24`, `avgLatencyMs: 55247`, `estimatedTotalCostUsd: \$0.056775` (up from `21 / 25`, `84.0%` baseline; only `#7` failed with `max_total_exceeded:514>350`, unrelated to AI screening).

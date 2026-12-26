@@ -155,6 +155,8 @@ sequenceDiagram
 | **Closed Restaurant** | `is_open` returned | Blocks `is_open: false` | Re-checks `is_open` | Re-checks `is_open` | `restaurant_closed` | `phase2.test.ts`, `mcp-traps.test.ts` |
 | **Single-Restaurant Cart** | — | Blocks mixing restaurants | — | — | `different_restaurant_cart` | `mcp-traps.test.ts` |
 
+- **Optional AI Screening Layer (Restrictive-Only & Fail-Safe):** At startup, `apps/server/src/services/aiFlags.ts` loads and Zod-validates `data/ai-flags.json` (generated offline by `scripts/ai-screen.ts`) into memory with zero runtime cloud calls. Inside `checkDishGuardrails()`, structured allergen and diet checks always run first and can never be relaxed; medium/high-confidence AI flags can only add `possible_allergen` or `possible_diet_conflict` blocks (and `injection_suspected` hides restaurant free text), while low-confidence flags add non-blocking `ai_screening` warnings. If `data/ai-flags.json` is missing, invalid, or an older schema version, the server logs one warning and falls back cleanly to baseline guardrails.
+
 ---
 
 ## 8. Prompt Injection Defence

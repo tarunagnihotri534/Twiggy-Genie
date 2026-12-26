@@ -13,6 +13,7 @@
     "build:web": "npm --workspace=@twiggy/web run build",
     "seed": "npm --workspace=@twiggy/server run seed",
     "eval": "npm --workspace=@twiggy/server run eval",
-    "test:server": "npm --workspace=@twiggy/server run test"
+    "test:server": "npm --workspace=@twiggy/server run test",
+    "ai-screen": "tsx scripts/ai-screen.ts"
   }
 }

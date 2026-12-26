@@ -36,6 +36,15 @@ const HiddenSummaryOutput = z.object({
   ),
 });
 
+const AiScreeningOutput = z
+  .object({
+    status: z.enum(['blocked', 'warning', 'injection_hidden']),
+    confidence: z.enum(['low', 'medium', 'high']).optional(),
+    message: z.string(),
+    source: z.literal('ai_check'),
+  })
+  .optional();
+
 const RestaurantSummaryOutput = z.object({
   id: z.string(),
   name: z.string(),
@@ -51,6 +60,7 @@ const RestaurantSummaryOutput = z.object({
   price_band: z.number(),
   estimated_eta_minutes: z.number(),
   safe_dishes_count: z.number(),
+  ai_screening: AiScreeningOutput,
 });
 
 const DishOutput = z.object({
@@ -66,6 +76,7 @@ const DishOutput = z.object({
   rating: z.number(),
   estimated_eta_minutes: z.number().optional(),
   blocked_reason: z.string().nullable().optional(),
+  ai_screening: AiScreeningOutput,
 });
 
 const CartItemOutput = z.object({
@@ -308,6 +319,7 @@ export function createMcpServerForUser(userId: string): McpServer {
           is_open: z.boolean(),
           open_hours: z.string(),
           rating: z.number(),
+          ai_screening: AiScreeningOutput,
         }),
         dishes: z.array(DishOutput),
         hidden_summary: HiddenSummaryOutput,

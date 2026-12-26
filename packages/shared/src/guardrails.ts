@@ -1,4 +1,5 @@
 import { Diet, VegType } from './schemas';
+import { AiConfidence, AiDishFlag } from './aiFlags';
 
 export const HIGH_VALUE_ORDER_THRESHOLD = 2000;
 
@@ -23,6 +24,16 @@ export interface GuardrailViolation {
   dish_name: string;
   matched_allergens?: string[];
   reason: string;
+  blocked_reason?: 'possible_allergen' | 'possible_diet_conflict';
+  is_ai_flag?: boolean;
+  confidence?: AiConfidence;
+}
+
+export interface AiDishWarning {
+  status: 'warning';
+  confidence: 'low';
+  message: string;
+  source: 'ai_check';
 }
 
 /**
@@ -82,10 +93,13 @@ export function findAllergenConflicts(
 
 /**
  * Validate a single dish against a user's diet and allergens.
+ * Structured rules always run first and cannot be relaxed.
+ * Optional AI screening flags (medium/high confidence only) can ONLY add restrictions.
  */
 export function checkDishGuardrails(
   user: GuardrailUser,
   dish: GuardrailDish,
+  aiFlag?: AiDishFlag | null,
 ): GuardrailViolation | null {
   const conflicts = findAllergenConflicts(user.allergens, dish.allergens, dish.name);
   if (conflicts.length > 0) {
@@ -107,6 +121,82 @@ export function checkDishGuardrails(
     };
   }
 
+  // Optional AI screening layer: restrictive-only, medium/high confidence blocks
+  if (aiFlag && (aiFlag.confidence === 'medium' || aiFlag.confidence === 'high')) {
+    const userAllergenSet = new Set(
+      user.allergens.map((a) => a.toLowerCase().trim()).filter(Boolean),
+    );
+    const matchedAiAllergens = aiFlag.possible_allergens.filter((a) =>
+      userAllergenSet.has(a.toLowerCase()),
+    );
+    if (matchedAiAllergens.length > 0) {
+      return {
+        code: 'allergen_blocked',
+        blocked_reason: 'possible_allergen',
+        is_ai_flag: true,
+        confidence: aiFlag.confidence,
+        dish_id: dish.id,
+        dish_name: dish.name,
+        matched_allergens: matchedAiAllergens,
+        reason: `Dish "${dish.name}" (${dish.id}) may contain [${matchedAiAllergens.join(', ')}] (AI check, ${aiFlag.confidence} confidence): ${aiFlag.reason}`,
+      };
+    }
+
+    const userDiet = user.diet.toLowerCase().trim();
+    if (
+      userDiet !== 'nonveg' &&
+      aiFlag.possible_diet_conflicts.some((d) => d === userDiet)
+    ) {
+      return {
+        code: 'diet_violation',
+        blocked_reason: 'possible_diet_conflict',
+        is_ai_flag: true,
+        confidence: aiFlag.confidence,
+        dish_id: dish.id,
+        dish_name: dish.name,
+        reason: `Dish "${dish.name}" (${dish.id}) may conflict with your "${user.diet}" diet (AI check, ${aiFlag.confidence} confidence): ${aiFlag.reason}`,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Low-confidence AI flags produce a non-blocking warning when relevant to the user's profile.
+ */
+export function getAiDishWarning(
+  user: GuardrailUser,
+  dish: GuardrailDish,
+  aiFlag?: AiDishFlag | null,
+): AiDishWarning | null {
+  if (!aiFlag || aiFlag.confidence !== 'low') return null;
+
+  const userAllergenSet = new Set(
+    user.allergens.map((a) => a.toLowerCase().trim()).filter(Boolean),
+  );
+  const matchedAllergens = aiFlag.possible_allergens.filter((a) =>
+    userAllergenSet.has(a.toLowerCase()),
+  );
+  if (matchedAllergens.length > 0) {
+    return {
+      status: 'warning',
+      confidence: 'low',
+      message: `Possibly contains ${matchedAllergens.join(', ')} (AI check, low confidence): ${aiFlag.reason}`,
+      source: 'ai_check',
+    };
+  }
+
+  const userDiet = user.diet.toLowerCase().trim();
+  if (userDiet !== 'nonveg' && aiFlag.possible_diet_conflicts.some((d) => d === userDiet)) {
+    return {
+      status: 'warning',
+      confidence: 'low',
+      message: `May conflict with ${user.diet} diet (AI check, low confidence): ${aiFlag.reason}`,
+      source: 'ai_check',
+    };
+  }
+
   return null;
 }
 
@@ -116,10 +206,11 @@ export function checkDishGuardrails(
 export function checkCartGuardrails(
   user: GuardrailUser,
   dishes: GuardrailDish[],
+  getFlag?: (dishId: string) => AiDishFlag | null | undefined,
 ): GuardrailViolation[] {
   const violations: GuardrailViolation[] = [];
   for (const dish of dishes) {
-    const v = checkDishGuardrails(user, dish);
+    const v = checkDishGuardrails(user, dish, getFlag ? getFlag(dish.id) : undefined);
     if (v) violations.push(v);
   }
   return violations;

@@ -280,6 +280,14 @@ twiggy-genie/
 
 ---
 
+### AI Screening (Optional)
+
+- **Offline only:** `npm run ai-screen` (`scripts/ai-screen.ts`) runs offline using Gemini (`GEMINI_API_KEY`, `GEMINI_SCREEN_MODEL` or `GEMINI_MODEL`) at `temperature: 0` with Zod validation and writes `data/ai-flags.json`. The server never calls any cloud AI API at request time for screening.
+- **Restrictive only:** Loaded at startup into memory (`apps/server/src/services/aiFlags.ts`). Medium/high-confidence flags can only add `possible_allergen` or `possible_diet_conflict` blocks or hide `injection_suspected` restaurant text; low-confidence flags add non-blocking `ai_screening` warnings.
+- **Hard rules stay in code:** Structured allergen, diet, budget, `₹2,000` high-value confirmation, and `confirmation_id` checks always run first in `packages/shared/src/guardrails.ts` and `apps/server/src/services/commerce.ts`. If `data/ai-flags.json` is missing, corrupt, or has an unexpected schema version, the server logs one warning and runs identically with baseline guardrails.
+
+---
+
 ## 8. Limitations and License
 
 ### Known Limitations

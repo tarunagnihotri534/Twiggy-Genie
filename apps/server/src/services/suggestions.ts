@@ -1,8 +1,11 @@
 import {
   CITY_COORDINATES,
-  checkDishGuardrails,
   sanitizeUntrustedText,
 } from '@twiggy/shared';
+import {
+  checkDishWithAiGuardrails,
+  isRestaurantInjectionSuspected,
+} from './aiFlags';
 import { prisma } from '../lib/prisma';
 import { getCatalogue } from './catalogue';
 import { calculateDeliveryEta } from './eta';
@@ -351,12 +354,14 @@ export async function getSuggestions(
   const candidates: RankedCandidate[] = [];
 
   for (const r of openRestaurants) {
-    const safeDesc = sanitizeUntrustedText(r.description);
+    const safeDesc = isRestaurantInjectionSuspected(r.id)
+      ? '[Description hidden by AI check]'
+      : sanitizeUntrustedText(r.description);
     const safeRestaurantName = sanitizeUntrustedText(r.name);
 
     for (const d of r.dishes) {
       // Enforce same diet, allergen, and budget guardrails as search/cart
-      const violation = checkDishGuardrails(profile, d);
+      const violation = checkDishWithAiGuardrails(profile, d);
       if (violation) continue;
       if (effectiveBudget !== null && d.price > effectiveBudget) continue;
 
