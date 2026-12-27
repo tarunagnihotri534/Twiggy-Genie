@@ -596,8 +596,11 @@ async function bumpCartVersion(
   }
 }
 
-export async function getCart(userId: string) {
-  const user = await getUserProfile(userId);
+export async function getCart(
+  userId: string,
+  preloadedUser?: Awaited<ReturnType<typeof getUserProfile>>,
+) {
+  const user = preloadedUser ?? (await getUserProfile(userId));
   let cart = await prisma.cart.findUnique({
     where: { userId },
     include: {
@@ -771,11 +774,27 @@ export async function addToCart(
     );
   }
 
-  const user = await getUserProfile(userId);
-  const dish = await prisma.dish.findUnique({
-    where: { id: dishId },
-    include: { restaurant: true },
-  });
+  const [user, catalogue] = await Promise.all([
+    getUserProfile(userId),
+    getCatalogue(),
+  ]);
+
+  let dish: any = null;
+  if (catalogue) {
+    const cachedDish = catalogue.dishById.get(dishId);
+    const cachedRest = cachedDish
+      ? catalogue.restaurantById.get(cachedDish.restaurant_id)
+      : undefined;
+    if (cachedDish && cachedRest) {
+      dish = { ...cachedDish, restaurant: cachedRest };
+    }
+  }
+  if (!dish) {
+    dish = await prisma.dish.findUnique({
+      where: { id: dishId },
+      include: { restaurant: true },
+    });
+  }
   if (!dish) {
     throw new CommerceError(404, 'DISH_NOT_FOUND', `Dish ${dishId} not found`);
   }
@@ -796,8 +815,6 @@ export async function addToCart(
         : {}),
     });
   }
-
-  const catalogue = await getCatalogue();
 
   await runInTx(async (tx) => {
     let cart = await tx.cart.findUnique({
@@ -866,7 +883,7 @@ export async function addToCart(
   });
 
   await invalidateConfirmations(userId);
-  return getCart(userId);
+  return getCart(userId, user);
 }
 
 export async function updateCartItemQuantity(
@@ -948,7 +965,7 @@ export async function updateCartItemQuantity(
   });
 
   await invalidateConfirmations(userId);
-  return getCart(userId);
+  return getCart(userId, user ?? undefined);
 }
 
 export async function removeFromCart(
@@ -1117,7 +1134,7 @@ export async function previewOrder(
   couponCode?: string,
 ) {
   const user = await getUserProfile(userId);
-  const cart = await getCart(userId);
+  const cart = await getCart(userId, user);
   if (!cart.restaurant || cart.items.length === 0) {
     throw new CommerceError(400, 'empty_cart', 'Your cart is empty');
   }
@@ -1267,9 +1284,12 @@ export async function placeOrder(
     );
   }
 
-  const confirmation = await prisma.orderConfirmation.findFirst({
-    where: { id: confirmationId, userId },
-  });
+  const [confirmation, user] = await Promise.all([
+    prisma.orderConfirmation.findFirst({
+      where: { id: confirmationId, userId },
+    }),
+    getUserProfile(userId),
+  ]);
 
   if (!confirmation) {
     throw new CommerceError(
@@ -1293,8 +1313,7 @@ export async function placeOrder(
     );
   }
 
-  const user = await getUserProfile(userId);
-  const cart = await getCart(userId);
+  const cart = await getCart(userId, user);
   if (!cart.restaurant || cart.items.length === 0) {
     throw new CommerceError(400, 'empty_cart', 'Your cart is empty');
   }
