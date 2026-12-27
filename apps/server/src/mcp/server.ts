@@ -326,9 +326,24 @@ export function createMcpServerForUser(userId: string): McpServer {
       },
     },
     async ({ restaurant_id, ...filters }) =>
-      runLoggedTool('get_menu', userId, () =>
-        getRestaurantMenu(userId, restaurant_id, filters),
-      ),
+      runLoggedTool('get_menu', userId, async () => {
+        const res = await getRestaurantMenu(userId, restaurant_id, filters);
+        return {
+          ...res,
+          restaurant: {
+            id: res.restaurant.id,
+            name: res.restaurant.name,
+            city: res.restaurant.city,
+            cuisine: res.restaurant.cuisine,
+            description: res.restaurant.description,
+            description_untrusted: res.restaurant.description_untrusted,
+            is_open: res.restaurant.is_open,
+            open_hours: res.restaurant.open_hours,
+            rating: res.restaurant.rating,
+            ...(res.restaurant.ai_screening ? { ai_screening: res.restaurant.ai_screening } : {}),
+          },
+        };
+      }),
   );
 
   server.registerTool(
