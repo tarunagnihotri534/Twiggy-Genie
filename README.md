@@ -205,6 +205,7 @@ Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the tok
 | **Estimated Total Cost** | $0.0507 | $0.058037 |
 
 - **All 25 intents passed** (`0` constraint violations) with `data/ai-flags.json` active.
+- **Measured Performance (`2026-12-27`):** Mobile landing `FCP`/`LCP` improved from `3,524 ms` → `2,084 ms` (`domContentLoaded` `2,398 ms` → `1,766 ms`, `/` bundle `170 kB` → `166 kB`); live `/api/chat` TTFT `638–4,423 ms` (`4.7–16.8s` total turn time).
 
 ---
 
