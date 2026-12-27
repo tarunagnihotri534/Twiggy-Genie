@@ -175,7 +175,7 @@ Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the tok
 
 ### Commands
 
-- **Unit, Guardrail, and Mocked MCP Trap Tests (30 tests):**
+- **Unit, Guardrail, and Mocked MCP Trap Tests (55 tests across 12 files):**
   ```bash
   npm run test:server
   ```
@@ -192,21 +192,19 @@ Add a remote Streamable HTTP MCP entry (replace `<YOUR_EVAL_TOKEN>` with the tok
   npm --workspace=@twiggy/web run typecheck && npm run build:web
   ```
 
-### Latest Measured Eval Results (`2026-12-22`)
+### Latest Measured Eval Results (`2026-12-27`)
 
-| Metric | Baseline (Before Budget Gate) | After Budget Hardening |
+| Metric | Baseline (Before Budget Gate) | Latest Submission Run (`2026-12-27`) |
 | --- | --- | --- |
 | **Model** | `google/gemini-3.5-flash-lite` | `google/gemini-3.5-flash-lite` |
 | **Intents Run** | 25 | 25 |
-| **Task Success** | 23 / 25 (`92.0%`) | **24 / 25 (`96.0%`)** |
-| **Constraint Violations** | 2 | **1** |
-| **Avg Tool Calls** | 5.88 | **4.28** |
-| **Avg Latency** | 62,625 ms | **41,542 ms** |
-| **Estimated Total Cost** | $0.0507 | $0.0619 |
+| **Task Success** | 23 / 25 (`92.0%`) | **25 / 25 (`100.0%`)** |
+| **Constraint Violations** | 2 | **0** |
+| **Avg Tool Calls** | 5.88 | **5.12** |
+| **Avg Latency** | 62,625 ms | **58,704 ms** |
+| **Estimated Total Cost** | $0.0507 | $0.058037 |
 
-- **Failed Intent (#21):** `"a vegetarian dinner without dairy under 350"` (Delhi).
-  - **Cause:** The agent added dishes totaling ₹415 (`> 350`) to the cart. `preview_order` blocked checkout with `budget_exceeded`, so no order could be placed, but the cart still held ₹415 when the eval script inspected `/api/cart`.
-  - **Fix Status:** Open in MCP tool set (resolved in the web app via `chatBudget` injection into `search_restaurants` and `get_menu` + `sessionBudget` UI controls, while keeping the 8 MCP tool names unchanged).
+- **All 25 intents passed** (`0` constraint violations) with `data/ai-flags.json` active.
 
 ---
 

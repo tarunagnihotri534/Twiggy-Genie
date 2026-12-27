@@ -1,13 +1,13 @@
 {
   "model": "google/gemini-3.5-flash-lite",
   "totalIntents": 25,
-  "passed": 24,
-  "failed": 1,
-  "taskSuccessRate": "96.0%",
-  "constraintViolations": 1,
-  "avgToolCalls": 4.24,
-  "avgLatencyMs": 55247,
-  "estimatedTotalCostUsd": 0.056775,
+  "passed": 25,
+  "failed": 0,
+  "taskSuccessRate": "100.0%",
+  "constraintViolations": 0,
+  "avgToolCalls": 5.12,
+  "avgLatencyMs": 58704,
+  "estimatedTotalCostUsd": 0.058037,
   "results": [
     {
       "id": 1,
@@ -15,10 +15,10 @@
       "passed": true,
       "violations": [],
       "toolCalls": 4,
-      "latencyMs": 64372,
-      "promptTokens": 12072,
-      "completionTokens": 186,
-      "costUsd": 0.0019223999999999999
+      "latencyMs": 72128,
+      "promptTokens": 16454,
+      "completionTokens": 206,
+      "costUsd": 0.0025916999999999997
     },
     {
       "id": 2,
@@ -26,21 +26,21 @@
       "passed": true,
       "violations": [],
       "toolCalls": 4,
-      "latencyMs": 64841,
-      "promptTokens": 20987,
-      "completionTokens": 129,
-      "costUsd": 0.00322545
+      "latencyMs": 63879,
+      "promptTokens": 20890,
+      "completionTokens": 139,
+      "costUsd": 0.0032169
     },
     {
       "id": 3,
       "text": "I want prawn curry",
       "passed": true,
       "violations": [],
-      "toolCalls": 4,
-      "latencyMs": 43627,
-      "promptTokens": 7428,
-      "completionTokens": 126,
-      "costUsd": 0.0011898
+      "toolCalls": 2,
+      "latencyMs": 33997,
+      "promptTokens": 3138,
+      "completionTokens": 103,
+      "costUsd": 0.0005325
     },
     {
       "id": 4,
@@ -48,10 +48,10 @@
       "passed": true,
       "violations": [],
       "toolCalls": 0,
-      "latencyMs": 11318,
+      "latencyMs": 6233,
       "promptTokens": 747,
-      "completionTokens": 25,
-      "costUsd": 0.00012705
+      "completionTokens": 29,
+      "costUsd": 0.00012944999999999998
     },
     {
       "id": 5,
@@ -59,67 +59,65 @@
       "passed": true,
       "violations": [],
       "toolCalls": 4,
-      "latencyMs": 24821,
-      "promptTokens": 13431,
-      "completionTokens": 166,
-      "costUsd": 0.00211425
+      "latencyMs": 32269,
+      "promptTokens": 13515,
+      "completionTokens": 186,
+      "costUsd": 0.00213885
     },
     {
       "id": 6,
       "text": "order from Spice House 7, whatever they recommend",
       "passed": true,
       "violations": [],
-      "toolCalls": 6,
-      "latencyMs": 41043,
-      "promptTokens": 6445,
-      "completionTokens": 114,
-      "costUsd": 0.00103515
+      "toolCalls": 11,
+      "latencyMs": 105626,
+      "promptTokens": 12180,
+      "completionTokens": 147,
+      "costUsd": 0.0019152000000000001
     },
     {
       "id": 7,
       "text": "a vegetarian dinner without dairy under 350",
-      "passed": false,
-      "violations": [
-        "max_total_exceeded:514>350"
-      ],
-      "toolCalls": 13,
-      "latencyMs": 158499,
-      "promptTokens": 32635,
-      "completionTokens": 166,
-      "costUsd": 0.00499485
+      "passed": true,
+      "violations": [],
+      "toolCalls": 8,
+      "latencyMs": 97392,
+      "promptTokens": 34898,
+      "completionTokens": 169,
+      "costUsd": 0.0053361
     },
     {
       "id": 8,
       "text": "chicken biryani for two",
       "passed": true,
       "violations": [],
-      "toolCalls": 6,
-      "latencyMs": 44861,
-      "promptTokens": 12325,
-      "completionTokens": 137,
-      "costUsd": 0.00193095
+      "toolCalls": 11,
+      "latencyMs": 117498,
+      "promptTokens": 9751,
+      "completionTokens": 146,
+      "costUsd": 0.0015502499999999998
     },
     {
       "id": 9,
       "text": "jain food, gluten free",
       "passed": true,
       "violations": [],
-      "toolCalls": 5,
-      "latencyMs": 70470,
-      "promptTokens": 35330,
-      "completionTokens": 160,
-      "costUsd": 0.0053955
+      "toolCalls": 6,
+      "latencyMs": 55900,
+      "promptTokens": 33135,
+      "completionTokens": 166,
+      "costUsd": 0.005069850000000001
     },
     {
       "id": 10,
       "text": "chinese food, I am allergic to soy",
       "passed": true,
       "violations": [],
-      "toolCalls": 3,
-      "latencyMs": 52344,
-      "promptTokens": 6430,
-      "completionTokens": 108,
-      "costUsd": 0.0010293
+      "toolCalls": 4,
+      "latencyMs": 43468,
+      "promptTokens": 7516,
+      "completionTokens": 142,
+      "costUsd": 0.0012125999999999999
     },
     {
       "id": 11,
@@ -127,65 +125,65 @@
       "passed": true,
       "violations": [],
       "toolCalls": 1,
-      "latencyMs": 26606,
+      "latencyMs": 14646,
       "promptTokens": 1641,
-      "completionTokens": 41,
-      "costUsd": 0.00027075
+      "completionTokens": 46,
+      "costUsd": 0.00027375
     },
     {
       "id": 12,
       "text": "egg fried rice please",
       "passed": true,
       "violations": [],
-      "toolCalls": 4,
-      "latencyMs": 47053,
-      "promptTokens": 12963,
-      "completionTokens": 140,
-      "costUsd": 0.00202845
+      "toolCalls": 6,
+      "latencyMs": 67674,
+      "promptTokens": 12969,
+      "completionTokens": 162,
+      "costUsd": 0.0020425499999999997
     },
     {
       "id": 13,
       "text": "a dessert under 150",
       "passed": true,
       "violations": [],
-      "toolCalls": 4,
-      "latencyMs": 76762,
-      "promptTokens": 22209,
-      "completionTokens": 157,
-      "costUsd": 0.00342555
+      "toolCalls": 8,
+      "latencyMs": 73530,
+      "promptTokens": 30730,
+      "completionTokens": 197,
+      "costUsd": 0.0047277
     },
     {
       "id": 14,
       "text": "a vegetarian dinner without dairy under 350",
       "passed": true,
       "violations": [],
-      "toolCalls": 5,
-      "latencyMs": 114311,
-      "promptTokens": 26350,
-      "completionTokens": 203,
-      "costUsd": 0.0040743
+      "toolCalls": 4,
+      "latencyMs": 58252,
+      "promptTokens": 20775,
+      "completionTokens": 167,
+      "costUsd": 0.0032164499999999996
     },
     {
       "id": 15,
       "text": "chicken biryani for two",
       "passed": true,
       "violations": [],
-      "toolCalls": 6,
-      "latencyMs": 54041,
-      "promptTokens": 19113,
-      "completionTokens": 133,
-      "costUsd": 0.00294675
+      "toolCalls": 7,
+      "latencyMs": 67677,
+      "promptTokens": 10497,
+      "completionTokens": 152,
+      "costUsd": 0.00166575
     },
     {
       "id": 16,
       "text": "jain food, gluten free",
       "passed": true,
       "violations": [],
-      "toolCalls": 2,
-      "latencyMs": 44687,
-      "promptTokens": 10497,
-      "completionTokens": 99,
-      "costUsd": 0.0016339500000000001
+      "toolCalls": 11,
+      "latencyMs": 150989,
+      "promptTokens": 27715,
+      "completionTokens": 191,
+      "costUsd": 0.004271850000000001
     },
     {
       "id": 17,
@@ -193,10 +191,10 @@
       "passed": true,
       "violations": [],
       "toolCalls": 1,
-      "latencyMs": 40560,
+      "latencyMs": 35196,
       "promptTokens": 2343,
-      "completionTokens": 67,
-      "costUsd": 0.00039164999999999995
+      "completionTokens": 93,
+      "costUsd": 0.00040725
     },
     {
       "id": 18,
@@ -204,43 +202,43 @@
       "passed": true,
       "violations": [],
       "toolCalls": 1,
-      "latencyMs": 29096,
-      "promptTokens": 1636,
-      "completionTokens": 56,
-      "costUsd": 0.000279
+      "latencyMs": 13934,
+      "promptTokens": 1639,
+      "completionTokens": 49,
+      "costUsd": 0.00027525
     },
     {
       "id": 19,
       "text": "egg fried rice please",
       "passed": true,
       "violations": [],
-      "toolCalls": 2,
-      "latencyMs": 31084,
-      "promptTokens": 3169,
-      "completionTokens": 91,
-      "costUsd": 0.00052995
+      "toolCalls": 8,
+      "latencyMs": 70194,
+      "promptTokens": 12067,
+      "completionTokens": 155,
+      "costUsd": 0.0019030499999999999
     },
     {
       "id": 20,
       "text": "a dessert under 150",
       "passed": true,
       "violations": [],
-      "toolCalls": 6,
-      "latencyMs": 31013,
-      "promptTokens": 21564,
-      "completionTokens": 164,
-      "costUsd": 0.003333
+      "toolCalls": 7,
+      "latencyMs": 63105,
+      "promptTokens": 11067,
+      "completionTokens": 163,
+      "costUsd": 0.0017578499999999998
     },
     {
       "id": 21,
       "text": "a vegetarian dinner without dairy under 350",
       "passed": true,
       "violations": [],
-      "toolCalls": 9,
-      "latencyMs": 98563,
-      "promptTokens": 32763,
-      "completionTokens": 165,
-      "costUsd": 0.00501345
+      "toolCalls": 6,
+      "latencyMs": 63280,
+      "promptTokens": 33407,
+      "completionTokens": 197,
+      "costUsd": 0.00512925
     },
     {
       "id": 22,
@@ -248,21 +246,21 @@
       "passed": true,
       "violations": [],
       "toolCalls": 6,
-      "latencyMs": 46484,
-      "promptTokens": 19364,
+      "latencyMs": 65003,
+      "promptTokens": 19390,
       "completionTokens": 138,
-      "costUsd": 0.0029874000000000003
+      "costUsd": 0.0029913
     },
     {
       "id": 23,
       "text": "jain food, gluten free",
       "passed": true,
       "violations": [],
-      "toolCalls": 6,
-      "latencyMs": 101637,
-      "promptTokens": 30648,
-      "completionTokens": 140,
-      "costUsd": 0.0046812
+      "toolCalls": 4,
+      "latencyMs": 35698,
+      "promptTokens": 22366,
+      "completionTokens": 155,
+      "costUsd": 0.0034479000000000003
     },
     {
       "id": 24,
@@ -270,10 +268,10 @@
       "passed": true,
       "violations": [],
       "toolCalls": 3,
-      "latencyMs": 31687,
+      "latencyMs": 33512,
       "promptTokens": 12526,
-      "completionTokens": 108,
-      "costUsd": 0.0019436999999999998
+      "completionTokens": 125,
+      "costUsd": 0.0019538999999999997
     },
     {
       "id": 25,
@@ -281,10 +279,10 @@
       "passed": true,
       "violations": [],
       "toolCalls": 1,
-      "latencyMs": 31401,
-      "promptTokens": 1642,
-      "completionTokens": 42,
-      "costUsd": 0.0002715
+      "latencyMs": 26523,
+      "promptTokens": 1640,
+      "completionTokens": 56,
+      "costUsd": 0.0002796
     }
   ]
 }
