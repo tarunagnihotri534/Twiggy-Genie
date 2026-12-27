@@ -184,6 +184,44 @@ const SuggestionsContextOutput = z.object({
   summaryChip: z.string(),
 });
 
+function formatCartForMcp(cart: any) {
+  return {
+    ...cart,
+    restaurant: cart.restaurant
+      ? {
+          id: cart.restaurant.id,
+          name: cart.restaurant.name,
+          city: cart.restaurant.city,
+          ...(cart.restaurant.cuisine ? { cuisine: cart.restaurant.cuisine } : {}),
+          is_open: cart.restaurant.is_open,
+        }
+      : null,
+  };
+}
+
+function formatOrderForMcp(order: any) {
+  return {
+    id: order.id,
+    userId: order.userId,
+    restaurant_id: order.restaurant_id,
+    totalAmount: order.totalAmount,
+    ...(order.subtotalAmount !== undefined ? { subtotalAmount: order.subtotalAmount } : {}),
+    ...(order.discountAmount !== undefined ? { discountAmount: order.discountAmount } : {}),
+    ...(order.couponCode !== undefined ? { couponCode: order.couponCode } : {}),
+    etaMinutes: order.etaMinutes,
+    cancelled: order.cancelled,
+    status: order.status,
+    placedAt:
+      order.placedAt instanceof Date ? order.placedAt.toISOString() : String(order.placedAt),
+    items: (order.items ?? []).map((i: any) => ({
+      dish_id: i.dish_id,
+      name: i.name,
+      price: i.price,
+      quantity: i.quantity,
+    })),
+  };
+}
+
 function formatToolResult<T extends Record<string, unknown>>(data: T) {
   return {
     content: [{ type: 'text' as const, text: JSON.stringify(data) }],
@@ -361,7 +399,7 @@ export function createMcpServerForUser(userId: string): McpServer {
     },
     async ({ dish_id, quantity }) =>
       runLoggedTool('add_to_cart', userId, async () => ({
-        cart: await addToCart(userId, dish_id, quantity),
+        cart: formatCartForMcp(await addToCart(userId, dish_id, quantity)),
       })),
   );
 
@@ -376,7 +414,7 @@ export function createMcpServerForUser(userId: string): McpServer {
     },
     async () =>
       runLoggedTool('view_cart', userId, async () => ({
-        cart: await getCart(userId),
+        cart: formatCartForMcp(await getCart(userId)),
       })),
   );
 
@@ -395,7 +433,7 @@ export function createMcpServerForUser(userId: string): McpServer {
     },
     async ({ dish_id, quantity }) =>
       runLoggedTool('update_cart_item', userId, async () => ({
-        cart: await updateCartItemQuantity(userId, dish_id, quantity),
+        cart: formatCartForMcp(await updateCartItemQuantity(userId, dish_id, quantity)),
       })),
   );
 
@@ -412,7 +450,7 @@ export function createMcpServerForUser(userId: string): McpServer {
     },
     async ({ dish_id }) =>
       runLoggedTool('remove_from_cart', userId, async () => ({
-        cart: await removeFromCart(userId, dish_id),
+        cart: formatCartForMcp(await removeFromCart(userId, dish_id)),
       })),
   );
 
@@ -427,7 +465,7 @@ export function createMcpServerForUser(userId: string): McpServer {
     },
     async () =>
       runLoggedTool('clear_cart', userId, async () => ({
-        cart: await clearCart(userId),
+        cart: formatCartForMcp(await clearCart(userId)),
       })),
   );
 
@@ -444,7 +482,7 @@ export function createMcpServerForUser(userId: string): McpServer {
     },
     async ({ coupon_code }) =>
       runLoggedTool('apply_coupon', userId, async () => ({
-        cart: await applyCouponToCart(userId, coupon_code),
+        cart: formatCartForMcp(await applyCouponToCart(userId, coupon_code)),
       })),
   );
 
@@ -459,7 +497,7 @@ export function createMcpServerForUser(userId: string): McpServer {
     },
     async () =>
       runLoggedTool('remove_coupon', userId, async () => ({
-        cart: await removeCouponFromCart(userId),
+        cart: formatCartForMcp(await removeCouponFromCart(userId)),
       })),
   );
 
@@ -534,10 +572,7 @@ export function createMcpServerForUser(userId: string): McpServer {
           high_value_confirmed === true || extra_confirmed === true,
         );
         return {
-          order: {
-            ...order,
-            placedAt: order.placedAt.toISOString(),
-          },
+          order: formatOrderForMcp(order),
         };
       }),
   );
@@ -557,10 +592,7 @@ export function createMcpServerForUser(userId: string): McpServer {
       runLoggedTool('track_order', userId, async () => {
         const order = await trackOrder(userId, order_id);
         return {
-          order: {
-            ...order,
-            placedAt: order.placedAt.toISOString(),
-          },
+          order: formatOrderForMcp(order),
         };
       }),
   );
@@ -580,10 +612,7 @@ export function createMcpServerForUser(userId: string): McpServer {
       runLoggedTool('cancel_order', userId, async () => {
         const order = await cancelOrder(userId, order_id);
         return {
-          order: {
-            ...order,
-            placedAt: order.placedAt.toISOString(),
-          },
+          order: formatOrderForMcp(order),
         };
       }),
   );
@@ -680,7 +709,13 @@ export function createMcpServerForUser(userId: string): McpServer {
       },
     },
     async ({ order_id }) =>
-      runLoggedTool('reorder_from_past', userId, () => reorderFromPast(userId, order_id)),
+      runLoggedTool('reorder_from_past', userId, async () => {
+        const res = await reorderFromPast(userId, order_id);
+        return {
+          ...res,
+          cart: formatCartForMcp(res.cart),
+        };
+      }),
   );
 
   return server;
