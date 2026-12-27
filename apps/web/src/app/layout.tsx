@@ -14,6 +14,7 @@ const jost = Jost({
 const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
   variable: '--font-mono',
+  display: 'swap',
 });
 
 export const metadata: Metadata = {
@@ -37,6 +38,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${jost.variable} ${jetbrainsMono.variable} dark`} suppressHydrationWarning>
+      <head>
+        <link rel="preconnect" href="https://twiggy-genie-9fud.onrender.com" />
+        <link rel="dns-prefetch" href="https://twiggy-genie-9fud.onrender.com" />
+      </head>
       <body className="min-h-screen bg-[var(--bg)] text-[var(--fg)] antialiased selection:bg-[var(--accent)] selection:text-[var(--accent-fg)]">
         <MotionConfig reducedMotion="user">
           <ThemeProvider>

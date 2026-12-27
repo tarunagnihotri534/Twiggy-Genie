@@ -17,7 +17,6 @@ const API_URL = getApiUrl();
 
 export default function HomePage() {
   const { showToast } = useToast();
-  const [booting, setBooting] = useState(true);
   const [token, setToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
 
@@ -27,8 +26,17 @@ export default function HomePage() {
       const savedToken = localStorage.getItem('twiggy_token');
       const savedProfileRaw = localStorage.getItem('twiggy_profile');
       if (!savedToken) {
-        if (active) setBooting(false);
         return;
+      }
+
+      // Immediately hydrate cached session so returning users don't wait for network
+      if (savedProfileRaw) {
+        try {
+          setToken(savedToken);
+          setProfile(JSON.parse(savedProfileRaw));
+        } catch {
+          // ignore
+        }
       }
 
       try {
@@ -38,7 +46,10 @@ export default function HomePage() {
         if (!res.ok) {
           localStorage.removeItem('twiggy_token');
           localStorage.removeItem('twiggy_profile');
-          if (active) setBooting(false);
+          if (active) {
+            setToken(null);
+            setProfile(null);
+          }
           return;
         }
         const data = await res.json();
@@ -60,20 +71,9 @@ export default function HomePage() {
           setToken(savedToken);
           setProfile(restored);
           localStorage.setItem('twiggy_profile', JSON.stringify(restored));
-          setBooting(false);
         }
       } catch {
-        // If backend is waking up (Render cold start), fall back to cached profile if available
-        if (active && savedProfileRaw) {
-          try {
-            setToken(savedToken);
-            setProfile(JSON.parse(savedProfileRaw));
-          } catch {
-            localStorage.removeItem('twiggy_token');
-            localStorage.removeItem('twiggy_profile');
-          }
-        }
-        if (active) setBooting(false);
+        // Keep cached profile while backend wakes up
       }
     }
 
@@ -103,10 +103,6 @@ export default function HomePage() {
     setProfile(null);
     showToast('Logged out', 'info');
   };
-
-  if (booting) {
-    return <AppBootSkeleton />;
-  }
 
   if (!token || !profile) {
     return (

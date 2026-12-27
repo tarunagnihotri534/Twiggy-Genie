@@ -9,8 +9,14 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { AuthPanel, UserProfile } from '@/components/auth/AuthPanel';
+import dynamic from 'next/dynamic';
+import type { UserProfile } from '@/components/auth/AuthPanel';
 import { MobileShowcase } from './MobileShowcase';
+
+const AuthPanel = dynamic(
+  () => import('@/components/auth/AuthPanel').then((m) => m.AuthPanel),
+  { ssr: false },
+);
 
 interface LandingScreenProps {
   apiUrl: string;

@@ -50,6 +50,26 @@ export function AuthPanel({
   const [formError, setFormError] = useState<string | null>(null);
   const [isNetworkError, setIsNetworkError] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [wakingKitchen, setWakingKitchen] = useState(false);
+
+  const fetchWithWakeRetry = async (url: string, init: RequestInit): Promise<Response> => {
+    const timer = setTimeout(() => setWakingKitchen(true), 2000);
+    try {
+      const res = await fetch(url, init);
+      if (res.status >= 502 && res.status <= 504) {
+        await new Promise((r) => setTimeout(r, 2000));
+        return await fetch(url, init);
+      }
+      return res;
+    } catch {
+      setWakingKitchen(true);
+      await new Promise((r) => setTimeout(r, 2000));
+      return await fetch(url, init);
+    } finally {
+      clearTimeout(timer);
+      setWakingKitchen(false);
+    }
+  };
 
   const switchTab = (next: AuthTab) => {
     setTab(next);
@@ -119,7 +139,7 @@ export function AuthPanel({
 
     setLoading(true);
     try {
-      const res = await fetch(`${apiUrl}/api/auth/login`, {
+      const res = await fetchWithWakeRetry(`${apiUrl}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), password }),
@@ -166,7 +186,7 @@ export function AuthPanel({
     setLoading(true);
     try {
       const cleanEmail = email.trim();
-      const res = await fetch(`${apiUrl}/api/auth/signup`, {
+      const res = await fetchWithWakeRetry(`${apiUrl}/api/auth/signup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -210,7 +230,7 @@ export function AuthPanel({
     }
     setLoading(true);
     try {
-      const res = await fetch(`${apiUrl}/api/eval/token`, {
+      const res = await fetchWithWakeRetry(`${apiUrl}/api/eval/token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -276,6 +296,12 @@ export function AuthPanel({
           );
         })}
       </div>
+
+      {wakingKitchen && (
+        <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+          Waking the kitchen, one moment...
+        </div>
+      )}
 
       <AnimatePresence mode="wait">
         {/* LOGIN TAB */}
